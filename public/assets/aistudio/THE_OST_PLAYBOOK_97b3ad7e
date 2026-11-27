@@ -1,0 +1,1720 @@
+﻿NAME: ___________________________________________________   PERIOD: ______
+ALGEBRA 1 OST PLAYBOOK
+This Algebra 1 OST Review Packet is where you either lock in or find out the hard way—no cap. This test matters for graduation, so if you’re being delulu thinking you can just guess your way through, BFR. The math in here—systems, functions, inequalities—will show up, and if your skills are low, your aura is low too—like a solid 67 at best. You can either put in the work now and slay the test, or crash out later when the results hit. Sitting around in bed rot mode or telling yourself you’ll “figure it out” later is not very sigma behavior. Be a rizzler with your effort, stay focused, and don’t fumble something this important—because the only tea you want people sipping is how you passed, not why you didn’t.
+  
+
+
+
+
+
+OST IS ON APRIL 20th and APRIL 21st
+________________
+THE LAZY WAY STRATEGIES
+1. IDENTIFYING THE “TYPE OF PROBLEM”
+	1. Linear (Straight Line)
+
+
+Equation Clue:  or 
+
+
+Graph/Table Clue: Numbers go up or down by the same amount → straight line
+
+
+Word Problem Clue: “Grows/shrinks at a steady rate,” “per hour,” “each week”
+	2. Quadratic (Parabola / U-Shaped)
+
+
+Equation Clue:  → x is squared
+
+
+Graph/Table Clue: Makes a U or upside-down U
+
+
+Word Problem Clue: “Max height,” “min value,” “throws” or “projectile motion”
+
+
+	3. Exponential (Fast Growth or Decay)
+
+
+Equation Clue:  → x is in the exponent
+
+
+Graph/Table Clue: Numbers multiply each step → curve goes up or down quickly
+
+
+Word Problem Clue: “Doubles every…,” “triples each…,” “grows or shrinks fast”
+
+
+	4. Systems of Equations (Two or More Lines)
+
+
+Equation Clue: Two or more equations
+
+
+Graph/Table Clue:
+* Lines cross once → one solution
+* Lines never cross → no solution
+* Lines overlap → infinite solutions
+
+
+Word Problem Clue: “Two things happening at the same time,” “combine to equal…”
+
+
+	
+
+2. BACK SOLVING - PLUGGING IN YOUR ANSWERS TO CHECK!
+	1. Solve for x:
+ 
+1. 3
+2. 4
+3. 5
+4. 6
+	2. Solve for x:
+
+1. 4
+2. 6
+3. 7
+4. 8
+	3.  If , find x such that 
+
+
+1. 3
+2. 4
+3. 5
+4. 6
+	4. A taxi charges $4.50 for the first mile and $2.25 for each additional mile. If a passenger paid $13.50, how many miles did they travel?
+
+
+1. 3
+2. 4
+3. 5
+4. 6
+	
+
+3. USE DESMOS (NOT ALGEBRA!) - USE DESMOS TO QUICKLY FIND YOUR ANSWERS!
+	1. Solve for x:
+
+
+
+
+
+
+
+
+
+
+
+	2. Solve for x:
+
+	3. Find the vertex of the parabola:
+
+	4. A small town has 500 residents, and its population doubles every 3 years. The population P after t years is modeled by:
+ 
+What will the population be after 6 years?
+
+
+
+
+After how many years will the population be 1000?
+
+
+
+
+	
+
+4. USE DESMOS FOR “EQUIVALENT” OR “SAME” QUESTIONS - GRAPH AND MATCH 😀
+	1. Select all expressions equivalent to:
+
+
+
+🔲 
+🔲 
+🔲 
+🔲 
+	2. Select all expressions equivalent to:
+
+
+
+🔲 
+🔲 
+🔲 
+🔲 
+
+
+	3. Select all expressions equivalent to:
+
+
+
+🔲 
+🔲 
+🔲 
+🔲 
+
+
+	4. Select all expressions equivalent to:
+
+
+
+🔲 
+🔲 
+🔲 
+🔲 
+
+
+	________________
+
+
+DATA ANALYSIS (BOX WHISKER, LINE OF BEST FIT, DATA, ETC…)
+1. LINE OF BEST FIT
+	📈 Recognizing the Trend    
+* Positive trend: goes up left → right
+* Negative trend: goes down left → right
+* No trend: points are scattered randomly
+📊 Writing the Equation
+1. “Catch the Bees”, plot a point on each end, and sketch the line of fit
+2. Find 2 points on your line, create a table, and add them into demos
+3. Click the secret button, select linear regression, write down equation
+  
+  
+
+	2. DOT PLOTS
+	📊 What is a Dot Plot?
+* A graph where each dot = one data value
+* Dots stack up to show how often values occur  
+📈 Shape of the Data
+   1. Symmetrical: Left and right sides look similar  
+   2. Skewed Right: Tail goes to the right → a few high values
+   3. Skewed Left: Tail goes to the left → a few low values
+🚨 Outliers (BIG on OST)
+      * A value far away from the rest of the dots
+      * Can affect the mean a lot
+	3. BOX AND WHISKER PLOTS
+	📊 What is a Box Plot?  
+      * A graph that shows how data is spread out using 5 key numbers
+      * Breaks data into 4 equal sections (quartiles)
+🔢 The 5-Number Summary (SUPER IMPORTANT)
+      1. Minimum: smallest value
+      2. Q1 (Lower Quartile): 25% of data
+      3. Median (Q2): middle value
+      4. Q3 (Upper Quartile): 75% of data
+      5. Maximum: largest value
+📈 What to Look For
+      * Median (center): Middle line in the box and Splits data in half
+      * Spread (range): Max − Min (Longer plot = more spread)
+      * IQR (Interquartile Range): Q3 − Q1 (Length of the box)
+🎯 OST Tips
+      * Each section (quartile) = 25% of the data
+      * The box = middle 50% of data
+	
+
+MOST POPULAR OST QUESTIONS ON DATA ANALYSIS
+	Jurrell keeps track of the number of customers that come to his bakery each day for 1 month. A summary of the data is shown.  
+
+
+
+
+
+
+Which box plot represents the data?
+
+
+  
+
+	Data comparing the number of calories in chicken and beef sandwiches from different restaurants are displayed in the histograms shown.
+  
+
+	Which pair of box plots for chicken and beef sandwiches could represent the data in the histograms?
+  
+
+	The average temperatures, in Fahrenheit, for six months in two cities are shown.
+  
+
+	Molly wants to live in a city that has the least variation in temperature over the six months.
+
+
+Complete the sentence to describe where Molly should live.
+
+
+Based on the data, Molly should live in 
+(Chicago, Illinois / Honolulu, Hawaii) because it has a (higher / lower) 
+(mean / median / standard deviation)
+	Mr. Cooper asks the students in his 5 classes how many pages they read in their books last week. He creates box plots with the data. The box plot for class 5 is shown.
+  
+
+Which class’s box blot has an interquartile range that is equal to Class 5’s interquartile range?
+  
+
+
+
+
+
+
+
+
+
+	In a random survey, customers rated two products of a company on a scale of 1 to 10. The dot plots show the results of the survey.
+  
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+What is the difference between the ranges of the two dot plots?
+  
+
+
+
+
+
+
+
+	Rasheed and Valentina each read 10 books. The total number of pages of each book they read is represented in the box plots shown.
+
+
+  
+
+
+
+What is the difference in the median number of total pages per book Rasheed and Valentina read?
+  
+
+	A restaurant surveyed its customers by asking them to rate their dining experience on a scale of 1 to 10. The results for all 200 participants are shown in the histogram and the table.
+  
+
+Which statement justifies why the median is greater than the mean for the data?
+
+
+      1. The data are skewed
+      2. There is a large standard deviation
+      3. There are gaps in the data distribution
+      4. The distribution is roughly symmetrical
+
+
+
+
+
+
+
+
+
+
+
+
+	A survey of 680 households asked about cable television and video streaming service subscriptions.
+
+
+      * 540 households have video streaming services
+      * 80% of the total households have cable television
+      * Of the households with no cable television, 7 times as many have a streaming service as have no video streaming service.
+
+
+Complete the two-way frequency table to summarize the data from the survey
+
+
+  
+
+
+
+
+
+	Ava has a collection of 48 fiction books and 22 nonfiction books. She has 18 total books that are signed by their author. There are 40 fiction books that are unsigned.
+
+
+Complete the two-way frequency table to show the number of each type of book in Ava’s collection.
+
+
+  
+
+	The frequency table shows some information about the interiors of cars and trucks at a dealership.
+
+
+  
+
+
+
+How many trucks have leather seats?
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	A scatterplot is shown.
+
+
+  
+
+
+
+Which equation best describes the line of best fit?
+      1.       2.       3.       4. 
+
+	A scatterplot is shown.
+
+
+  
+
+
+
+
+
+Which equation best describes the line of best fit?
+         1.          2.          3.          4. 
+
+	  
+
+	Ms. Musto opened a new coffee shop. She recorded the number of customers she served between opening and noon for the first 20 days of business. Her results are shown on the graph.
+
+
+Which line best fits the data?
+            1.             2.             3.             4. 	________________
+
+
+ALL THINGS POLYNOMIALS
+1. ADDING POLYNOMIALS - DROP THE PARENTHESES AND COMBINE LIKE TERMS
+	🔢 What to Do:  
+               1. Drop parentheses (nothing changes inside)
+               2. Combine like terms  
+               3. Same variable, same power
+🎯 Tips:
+                  * Only combine like terms
+                  * Line up terms if it helps
+
+
+	2. SUBTRACTING POLYNOMIALS - FLIP THE SIGNS AND DROP THE PARENTHESES
+	🔢 What to Do:
+                  1. Flip ALL signs in the second polynomial  
+                  2. Then combine like terms
+                  3. Same variable, same power  
+🎯 Tips:
+                     * Distribute the negative to EVERYTHING
+                     * Most common mistake = missing a sign
+
+
+	3. MULTIPLYING POLYNOMIALS - BOX METHOD! (DON’T FORGET THE EXPONENTS)!
+	🔢 What to Do:  
+                     1. Draw a box (grid)
+                     2. Put one polynomial on top, one on the side
+                     3. Multiply each box
+                     4. Combine like terms
+🎯 Tips:  
+                     * Multiply every box
+                     * Then combine like terms at the end  
+
+
+	4. TIPS AND TRICKS
+	🧠 BIG TEST HACKS (Most Important)
+                        1. If the question says “equivalent” → GRAPH IT
+                        1. Put both expressions into Desmos
+                        2. If the graphs match → they are equivalent ✅
+                        3. Saves time, no algebra needed
+
+
+                        2. If you have to TYPE your answer → DO THE WORK
+                        1. No answer choices = no shortcuts
+                        2. Must simplify completely
+	
+
+MOST POPULAR OST QUESTIONS ON POLYNOMIALS
+	An expression is shown.
+
+
+
+
+
+Which expression is equivalent to the given expression?
+
+
+                        1.                         2.                         3.                         4. 
+
+	Which expression is equivalent to ?
+
+
+                           1.                            2.                            3.                            4. 	An expression is given.
+
+
+
+
+
+Select all of the expressions that are equivalent to the given expression.
+
+
+                              *                               *                               *                               *                               *                               * 
+
+	An equation is given.
+
+
+
+
+
+What is the value of H
+
+
+                                 1.                                  2.                                  3.                                  4. 	An expression is given.
+
+
+
+
+
+Create an equivalent expression using the fewest terms possible.
+
+
+
+
+
+
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+	An expression is given.
+
+
+
+
+
+Create an equivalent expression using the fewest terms possible.
+
+
+
+
+
+
+	
+
+	________________
+
+
+FUNCTIONS AND FUNCTION NOTATIONS
+1. HOW TO TELL IF IT’S A FUNCTION
+	📍 Ordered Pairs
+                                    1. Look at the x-values
+                                    2. If an x-value repeats with a different y-value → ❌ NOT a function
+👉 Example: (2, 3), (2, 5), (0,-4), (-5,2) → NOT a function b/c the 2 repeats!
+
+
+	📊 Table  
+                                    1. Check the x-column
+                                    2. If any x repeats with different y → ❌ NOT a function
+👉 Same rule as ordered pairs
+	📈 Graph (VLT – Vertical Line Test)  
+                                    1. Draw a vertical line through the graph
+                                    2. If it hits the graph more than once → ❌ NOT a function
+👉 Tip: One hit = function and More than one = not
+	🧾 Equation Using Desmos:  
+                                    1. Type the equation exactly as given
+                                    2. Look at the graph that appears
+                                    3. Use the Vertical Line Test (VLT):
+                                    1. Imagine drawing a vertical line through the graph
+                                    2. Ask: “Does it hit the graph more than once?”
+
+
+	2. FUNCTION NOTATION
+	🔢 Finding f(x) (Evaluate the Function)  
+💻 Steps:
+                                    1. Type the function exactly as given
+                                    2. Type what you’re solving
+                                    3. Look at the answer Desmos gives
+	🔍 Finding x When Given y  
+💻 Steps:
+                                    1. Type the function exactly as given
+                                    2. Type the y-value as another equation  (y = #)
+                                    3. Find where the two lines intersect → That point gives you the x-value
+	
+
+MOST POPULAR OST QUESTIONS ON FUNCTIONS AND FUNCTION NOTATION
+	Complete the first table so that f(x) is a function.
+
+
+Complete the second table so that g(x) is not a function.
+
+
+  
+
+
+
+	Which table represents y as a function of x?
+
+
+  
+
+	The set of ordered pairs representing a function is given.
+
+
+(1, 3),   (2, 4),   (5, 6)
+
+
+Select all of the ordered pairs that could be included in the set so that it remains a function.
+
+
+                                    * (2, 2)
+                                    * (3, 4)
+                                    * (4, 4)
+                                    * (5, 7)
+                                    * (6, 8)
+
+
+	Ryan works for a delivery service. The function  is used to calculate his daily pay, in dollars, on a day when he makes n deliveries.
+
+
+
+
+
+Use the function to complete the table shown.
+
+
+
+
+	  
+
+	A function is given.
+
+
+
+
+
+What is the value of ?
+  
+
+
+
+
+	A function is shown.
+
+
+
+
+
+What is the value of ?
+  
+
+
+	FACTORING, SOLVING, MODELING, ANALYZING QUADRATICS
+1. CHARACTERISTICS OF QUADRATICS (USE DESMOS!)
+	💻 Steps:  
+                                    1. Type the equation exactly into Desmos
+                                    2. Look at the graph
+🔍 What to Find:
+                                    * Vertex (max or min point)
+                                    * Click the turning point (max or min)
+                                    * This is the highest or lowest point
+                                    * Axis of Symmetry
+                                    * Vertical line through the vertex
+                                    * x-intercepts (where graph crosses x-axis)
+                                    * Click where graph crosses the x-axis
+                                    * These are the solutions
+                                    * Y-intercept → Where x = 0
+	2. PROJECTILE MOTION (AN OBJECT FALLING)
+	💻 Steps:  
+                                    1. Type the equation
+                                    2. Use the graph to answer questions
+🔍 What Questions Mean:
+                                    * What is the Maximum height → vertex
+                                    * When does it hits the ground → positive x-intercept
+                                    * What is the starting/initial height → y-intercept
+                                    * Height at a certain time → plug in x OR read graph
+	3. SOLVING QUADRATICS (USE DESMOS!)
+	🚨 WHEN to Use This!
+If the question says:
+                                    * Solve
+                                    * Find the zeros
+                                    * Determine the roots
+                                    * “ x = ⬜,  x = ⬜”
+                                    * Find the x-intercepts
+👉 These ALL mean the same thing:
+	💻 Step-by-Step Using Desmos:
+                                    1. Put in Standard Form
+                                    1. Move all terms to one side
+                                    2. Type Into Desmos
+                                    3. Find the x-intercepts
+                                    1. Click where the graph crosses the x-axis
+                                    2. Desmos will show the points
+	4. FACTORING QUADRATICS (X-METHOD)
+	🚨 IMPORTANT:    
+If the question says “factor”
+→ ❌ You CANNOT just graph
+→ ✅ You MUST write in factor form
+
+
+GCF(__ x + __)(__ x + __)
+	
+
+MOST POPULAR OST QUESTIONS ON QUADRATICS
+	An equation is shown.
+
+
+
+
+
+What values of x make the equation true?  
+
+  
+
+	An equation is given.
+
+
+
+
+
+What is one solution to the equation?
+  
+
+
+
+
+	What is one solution to the equation ?
+  
+
+  
+	Which correctly factored form of the function  can be used to identify the zeros?
+
+
+                                    1.                                     2.                                     3.                                     4. 
+
+	The function  is equivalent to the function .
+
+
+What are the values of a and b?  
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	A diver dives into a pool from a springboard. The graph shows the height of the diver, in feet, above the water x seconds after the diver leaves the springboard,
+  
+
+Select a phrase or number or enter a number in each blank box to complete the statements.
+
+
+The y-intercept indicates that the height of the (water / springboard) is __________ feet. The maximum height above the springboard that diver attains is __________ feet. After reaching the peak of the dive, it takes the diver (0.19, 0.75, 1.31, 9.00) seconds to hit the water.
+	A grasshopper jumps off a tree stump. The height, in feet, of the grasshopper above the ground after t seconds is modeled by the function shown.
+
+
+
+
+
+After how many seconds will the grasshopper land on the ground?
+  
+
+Seconds
+	The graph of a function is shown.
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+What is the maximum value of the function?
+  
+
+
+
+
+
+	A function is shown.
+
+
+
+
+
+What is the minimum value of the function?
+
+
+  
+
+
+
+
+
+	The graph of the function is shown.  
+
+
+What is the minimum value of the function?
+  
+
+	A function is given.
+
+
+
+
+
+Use the Add point tool to plot the zeros and the maximum or minimum value of the function.
+	  
+
+	________________
+
+
+CREATE, ANALYZE, MODEL EXPONENTIAL FUNCTIONS
+1. GENERAL FORM OF EXPONENTIAL FUNCTIONS
+	🔢 General Form:
+ 
+🔍 What Each Part Means
+                                       * a = Initial Value
+                                       * The starting amount when x = 0
+                                       * Look for words like: “starts,” “initial”
+                                       * b = Growth/Decay Factor
+                                       * Determines how the quantity changes each time period
+	📈 Growth vs Decay
+                                       1. Growth (increasing): b is bigger than 1
+Examples: 1.2, 1.5, 2
+
+
+                                       2. Decay (decreasing): b is between 0 and 1
+Examples: 0.8, 0.5, 0.9
+	2. EPONENTIAL GROWTH AND DECAY FUNCTIONS
+	📈 Growth vs Decay Functions
+	Exponential Growth:
+
+                                       * a = initial value (starting point)
+                                       * r = growth rate (as decimal)
+                                       * b = 1 + r is bigger than 1
+                                       * x = time
+                                       * Use when the quantity is increasing
+Example:
+Starts at 100, increases 20% each time:
+ → 
+	Exponential Decay:
+
+                                       * a = initial value (starting point)
+                                       * r = decay rate (as decimal)
+                                       * b = 1 - r is between 0 and 1
+                                       * x = time
+                                       * Use when the quantity is decreasing
+Example:
+Starts at 500, decreases 30% each time:
+ → 
+	3. WRITING EXPONENTIAL EQUATIONS FROM WORD PROBLEMS
+	✏️ Step-by-Step:
+                                       1. Find the starting value (a) → look for words like “starts with” or “initial amount”
+                                       2. Determine growth/decay factor (b) → look for doubling, tripling, or % increase/decrease
+                                       3. Write in proper form:
+                                       * Growth: 
+                                       * Decay: 
+🎯 OST Tips
+                                          * Always identify the starting value first
+                                          * Determine growth or decay FIRST
+                                          * Convert percent → decimal before using it in the equation
+	✅ Examples
+
+
+Doubling: “A population starts at 200 and doubles each year” → 
+
+
+Percent Increase (Growth): “An investment starts at $1000 and increases by 5% per year”
+Convert 5% → decimal: 0.05
+Growth: → 
+
+
+Percent Decrease (Decay): “A substance starts at 500 grams and decreases by 30% each year”
+Convert 30% → decimal: 0.30
+Decay: → 
+	________________
+
+
+
+
+MOST POPULAR OST QUESTIONS ON EXPONENTIAL FUNCTIONS
+	Isaac deposits money into a new bank account that earns interest. He does not make any other deposits. The expression shows the total amount of money in his account n years after the deposit.
+
+
+
+
+
+What does the number 200 represent in this situation?
+
+
+                                          1. The percent interest earned annually.
+
+
+                                          2. The number of times interest is compounded.
+
+
+                                          3. The total amount of money in the account after n years.
+
+
+                                          4. The original amount of money deposited into the account.
+	Alfred gathers data on a company that buys equipment. 
+                                          * The company buys $15,000 worth of equipment at the beginning of the year 2018. 
+                                          * The equipment is estimated to decrease in value at a rate of 12.5% per year. 
+
+
+Alfred wants to know the minimum number of years, t, after which the value of the company's new equipment will be less than $8,000. He creates the inequality . Alfred's inequality is incorrect. 
+
+
+Which change will correct the inequality?
+                                          1. Replace 0.125 with 12.5
+                                          2. Replacing 0.125 with 0.875
+                                          3. Replacing 8,000 with 7,000
+                                          4. Replacing 15,000 with 2,018.
+
+
+	A landscaper puts 5 fish into a new pond. The number of fish doubles each month over a period of time. 
+
+
+Write a function f(x) to model the number of fish in the pond after x months.
+  
+
+
+
+
+	The population of snails in a tank at the aquarium is found to triple every year. Mark visits the aquarium and counts 80 snails in the tank. 
+
+
+Write a function f(n) to model the number of snails in the tank n years after Mark's visit.
+  
+
+
+	A scientist studies the population of an insect colony. She begins her study with 10,000 insects in the colony and measures the population of the colony each year. She uses the given formula to model the insect population, P, t years since the beginning of the study.
+
+
+
+
+
+By what percent does the insect population grow each year?
+  
+
+%
+
+
+
+
+
+
+	Which situation could be represented by an exponential function, , where t represents time in years?
+
+
+                                          1. A city’s population increases by 300 people each year
+                                          2. A checking account decreases by $150 in one year
+                                          3. A car decreases in value by 17% in one year
+                                          4. A house increases in value by 3% each year
+
+
+	Which situation represents exponential growth or decay?
+
+
+                                          1. The population of a town grows by 3% each year.
+                                          2. The population of a town grows by 200 each year.
+                                          3. The population of a town grows by 3% one year, then decreases by 3% the next year.
+                                          4. The population of a town grows by 200 one year, then decreases by 200 the next year.
+
+
+	Which situation describes a quantity that increases by a constant percent rate? 
+
+
+                                          1. The size of one photo is 15% larger than the size of another photo. 
+                                          2. The number of plants in a pond is 85% of the number from the previous year. 
+                                          3. The population of one city is 85% greater than the population of another city. 
+                                          4. The number of magazine subscribers each year is 15% greater than the previous year.
+
+
+	A radioactive substance decays exponentially. The initial amount of the substance is 3 grams, and over time, t, the amount f(t) in grams approaches zero.
+  
+
+Which graph could be a model for f(t)
+
+
+
+
+	CREATING, GRAPHING, MODELING LINEAR (PART 1)
+1. USING DESMOS FOR LINEAR FUNCTIONS!
+	1️⃣ Match Equations to Graphs & Determine Slope/Intercepts
+
+
+💻 Step-by-Step Using Desmos:
+                                          1. Type in your equation(s)
+                                          2. Match your Graph to the Answer!
+                                          3. Find the x-intercept by selecting the point that’s on the x-axis
+                                          4. Find the y-intercept by selecting the point that’s on the y-axis
+                                          5. The SLOPE is the m-value or the number in front of x. You can also count rise over run between your two points!  
+
+
+	2️⃣ Write the Equation from a Graph, Table, or Points
+
+
+💻 Step-by-Step Using Desmos:
+From a Graph:
+                                             1. Pick two pretty points on the graph
+                                             2. Type your points into a table in desmos
+                                             3. Click the “add regression button”  
+                                             4. Write down your equation
+
+
+From a Table:
+                                                1. Type your points into a table in desmos
+                                                2. Click the “add regression button”  
+                                                3. Write down your equation
+
+
+From 2-Points:
+                                                   1. Type your points into a table in desmos
+                                                   2. Click the “add regression button”  
+                                                   3. Write down your equation
+
+
+	3️⃣ Determine if a Point is on a Line / Find a Point on the Line
+
+
+💻 Step-by-Step Using Desmos:
+                                                      1. Type in the equation of the line
+                                                      2. Under your equation, type in your coordinate point → (#,#)
+                                                      3. Check and see if the point is on your line!
+                                                      4. If you need to find a point on the line, click the gear and turn your equation into a table! Pick any point!    
+  
+
+  
+
+  
+  
+
+	4️⃣ Determine if a Table is Linear / Complete Missing Values
+
+
+💻 Step-by-Step Using Desmos:
+
+
+Is the Table Linear Questions:
+                                                         1. Type your table into desmos  
+                                                         2. Click the “add regression button”
+                                                         3. If the line goes through ALL your points perfectly then it’s linear! 
+
+
+Complete the Table Questions:
+                                                            1. Type in 2 points you know into a table
+                                                            2. Type in the equation it finds.
+                                                            3. Turn the equation into a new table by clicking the gear and selecting the table.
+                                                            4. Type in the x-value you need to get your missing parts of the table!    
+	
+
+MOST POPULAR OST QUESTIONS ON LINEAR FUNCTIONS PART 1
+	An equation is given.
+
+
+
+
+
+Create an ordered pair that represents one point on the graph of the equation.
+
+
+  
+
+	A table of values for a linear function is shown.
+  
+
+What is the missing value in the table?
+  
+
+
+
+
+
+	What is the x-intercept of the graph of the function ?
+
+
+  
+
+	The graph of a linear function is shown.
+  
+
+What is the equation of the linear function?
+                                                               1.                                                                2.                                                                3.                                                                4. 
+
+
+
+
+
+
+
+	Which graph represents the function 
+  
+
+
+
+	________________
+
+
+CREATING, GRAPHING, MODELING LINEAR (PART 2)
+2. SLOPE INTERCEPT FORM → y = mx + b
+	✏️ Slope-Intercept Form:
+y = mx + b
+
+
+1️⃣ Interpret an Equation in y = mx + b:
+                                                                  * m (slope) = rate of change
+                                                                  * b (y-intercept) = starting value
+
+
+✅Example: A taxi charges a customer per mile plus a starting fee. The cost of the taxi can be represented by the function y=3x+5, where x is the number of miles and y is the cost.
+m = $3 per mile
+b = starting fee
+x = the number of miles
+y = the total cost of the taxi ride
+
+
+	📝 Tips for Identifying
+                                                                  * If the story mentions rate of change, per, each, starts at, its likely slope-intercept form
+                                                                  * Usually you are given 2 numbers, a rate # and a starting #
+
+
+2️⃣ Write an Equation from a Story
+1. Identify starting value b (Start, initial, fee…)
+2. Identify rate of change m (per, each, every…)
+3. Write in y = mx + b
+
+
+✅Example: “A subscription costs $10 per month plus $20 setup fee”
+
+
+b = $20 → “set up fee”
+m = $10 “per month”
+y = 10x + 20
+	3. STANDARD FORM → Ax +By = C
+	📝 Standard Form:
+Ax + By = C
+
+
+1️⃣ Interpret an Equation in Ax + By = C:
+                                                                  * x = number of first item
+                                                                  * y = number of second item
+                                                                  * A = cost of first item
+                                                                  * B = cost of second item
+                                                                  * C = Total Cost
+
+
+
+
+✅Example: A store sells pencils (x) and notebooks (y). Their total sales can be represented by the linear function:
+2x + 3y = 50
+
+
+x = number of pencils
+y = number of notebooks
+A = $2 price per pencil
+B = $3 price per notebook
+C = $50 total money
+	📝 Tips for Identifying
+                                                                  * Story may focus on totals, combined quantities, or relationships between x and y
+                                                                  * Usually you are given 3 numbers, 2 rate #s and 1 Total #
+
+
+2️⃣ Write an Equation from a Story
+1. Identify all numbers
+2. assign your variables
+                                                                  * A and B are your rates (per, each, every…)
+                                                                  * C is the TOTAL AMOUNT (price, cost, number…)
+                                                                  * x and y usually represent an object or thing.
+3. Write in Ax + By = C
+
+
+✅Example: “A café sells coffee for $3 each and muffins for $2 each. Total sales = $60”
+
+
+x = number of coffees sold
+y = number of muffins sold
+A = $3 price each coffee  
+B = $2 price each muffin
+C = $60 Total Sales
+	
+
+MOST POPULAR OST QUESTIONS ON LINEAR FUNCTIONS PART 2
+	Jamal distributes items collected by a charity. An expression modeling the number of items remaining is given where w represents the number of weeks that Jamal has distributed items.
+
+
+
+
+
+What does the coefficient of the term -60w represent?
+
+
+                                                                  1. the number of weeks it takes Jamal to distribute 800 items.
+                                                                  2. the number of weeks it takes Jamal to distribute 60 items.
+                                                                  3. the number of items Jamal distributes every week.
+                                                                  4. the total number of items Jamal distributes.
+
+
+
+
+	Samantha sells two types of wristbands: rope or beaded. She charges more for beaded wristbands than for rope wristbands. The amount of money, in dollars, that she collects from selling x wristbands of one type and y wristbands of the other type can be modeled by the expression 5x + 8y. 
+
+
+What does the variable y represent in this situation?
+
+
+                                                                  1. The number of rope wristbands sold.
+                                                                  2. The number of beaded wristbands sold.
+                                                                  3. The selling price of one rope wristband.
+                                                                  4. The selling price of one beaded wristband.
+
+
+
+
+	A descending hot air balloon moves downward at a steady rate. The altitude in feet of the hot air balloon x minutes after it begins its descent can be modeled by the given expression. 
+
+
+
+
+
+What does the -375 in the expression represent in this context?
+
+
+                                                                  1. The rate of descent of the hot air balloon.
+                                                                  2. The altitude of the hot air balloon after x minutes.
+                                                                  3. The total descent of the hot air balloon after x minutes.
+                                                                  4. The altitude of the hot air balloon before it begins descending.
+
+
+
+
+
+
+	A shipping company charges a cost per pound plus a fixed fee to ship a package. The total cost f(x) in dollars of shipping x pounds is modeled by the function shown. 
+
+
+
+
+
+Which part of the function represents the fixed fee?
+
+
+                                                                  1. x
+                                                                  2. 4.99
+                                                                  3. 5.75
+                                                                  4. 4.99x
+	A landscape company charges a consultation fee and an hourly rate for t hours of labor for each job. The total amount of money, in dollars, the company charges for its services is represented by the given expression.
+
+
+
+
+
+Match each phrase with its corresponding value or expression.
+  
+
+	Trent plants a sunflower that is 6 inches tall. The sunflower is expected to grow at an average rate of 1.5 inches per day during the next month.
+
+
+                                                                  1. Create an equation that Trent can use to find the number of days, x, it will take the sunflower to grow to a height of 45 inches.
+
+
+                                                                  2. How many days will it take the sunflower to grow to a height of 45 inches?
+  
+
+	Madison bought b pounds of bananas and p pounds of pears, and she spent a total of $10.38. The price of bananas is $0.60 per pound. The price of pears is $1.74 per pound. 
+
+
+Create an equation that models the total amount of money that Madison spent on fruit.
+  
+
+
+
+
+
+	________________
+
+
+CREATING, SOLVING, MODELING SYSTEMS OF EQUATIONS
+1. GRAPHING AND SOLVING SYSTEMS OF EQUATIONS AND INEQUALITIES
+	1️⃣ Systems of Equations:
+
+
+🔹 What is a System of Equations?
+                                                                  * Two or more linear equations in the same variables
+🔹 Tips for Identifying a System Question
+                                                                  * Two equations given together
+                                                                  * Question asks: “Find the solution,” “Where do the lines intersect,” or “Solve the system”
+🔹 What the Solutions Look Like
+                                                                  * One solution: lines intersect at a single point
+                                                                  * No solution: lines are parallel
+                                                                  * Infinite solutions: lines are the same
+🔹 Using Desmos
+                                                                  1. Type each equation exactly as written
+                                                                  2. Check the graph to see where the lines intersect
+                                                                  3. Intersection point = solution (x, y)
+	1️⃣ Systems of Inequalities:
+
+
+🔹 What is a System of Inequalities?
+Two or more inequalities with the same variables
+
+
+🔹 Solid vs Dotted Lines
+                                                                  * Solid line: ≤ or ≥ → points on the line are included
+                                                                  * Dotted line: < or > → points on the line are NOT included
+🔹 What the Solutions Look Like
+                                                                  * Solution = shaded region where all inequalities overlap
+🔹 Using Desmos
+                                                                  1. Type each inequality into Desmos
+                                                                  2. Check shaded areas → overlapping region = solution set
+🔹 Checking Points
+                                                                  * Pick a point in the shaded region
+🔹 Picking Solutions from the Graph
+                                                                  * Choose any point inside the overlapping region
+	2. WRITING SYSTEMS OF EQUATIONS AND INEQUALITIES
+	2️⃣ Writing Systems from Story Problems
+🔹 How to Decide Form
+                                                                  * y = mx + b → given a rate and starting point
+                                                                  * Ax + By = C → given two rates and a total
+🔹 How to Write the Equations
+                                                                  * Assign variables (x, y) to the unknowns
+                                                                  * Write two equations using slope-intercept or standard form
+🔹 Using the Graph to Solve
+                                                                  * Type both into Desmos → intersection = solution
+
+
+✅Example: “Tickets cost $12 for adults and $8 for children. Total sales = $200. 10 more adults than children attended.”
+Let x = adults, y = children
+Equations:  
+
+
+
+
+
+
+Type into desmos → They cross at the point (10,10)
+10 Adults and 10 Children
+	2️⃣ Writing Systems from Story Problems
+🔹 How to Decide Form
+                                                                  * y = mx + b → given a rate and starting point
+                                                                  * Ax + By = C → given two rates and a total
+🔹 How to Write the Inequalities
+                                                                  * Assign variables (x, y)
+                                                                  * Write two inequalities in slope-intercept or standard form with correct inequalities
+🔹 Using the Graph to Solve
+                                                                  * Graph each inequality → shaded region where all overlap = solution set
+                                                                  * Pick points in region → valid solutions
+
+
+✅Example: “A store sells apples for $3 each and bananas for $2 each. You can spend no more than $18. You must buy at least 5 fruits in total.”
+x= number of apples, y= number of bananas
+Equations:
+
+
+Type into desmos → Pick points in the overlap
+Possible Points → (2,4), (3,3), (0,5)
+	
+
+MOST POPULAR OST QUESTIONS ON SYSTEMS OF EQUATIONS/INEQUALITIES
+	Which statement is true about a system of linear equations that has no solution? 
+
+
+                                                                  1. A. The graphs of the equations are parallel lines.
+
+
+                                                                  2. The graphs of the equations are the same line.
+
+
+                                                                  3. The graphs of the equations are perpendicular lines.
+
+
+                                                                  4. The graphs of the equations are non-perpendicular intersecting lines.
+
+
+	A system of equations is shown on the graph.
+
+
+  
+
+
+
+What is the solution to the system of equations?
+
+
+  
+
+
+
+	A system of equations is given.
+
+
+
+
+
+
+What is the solution of the system?
+
+
+  
+
+
+
+	The system of equations given models the number of adult tickets, a, and child tickets, c, sold and the revenue in dollars made from the ticket sales.
+
+
+
+
+
+
+How many tickets were sold?
+  
+
+
+
+	Two functions are given.
+
+
+
+
+
+
+What values of x makes the equation  true?
+
+
+  
+
+
+
+	What two numbers have a sum of 217 and a difference of 85?
+
+
+  
+
+
+
+
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+	A theater sells tickets for a concert. Tickets for lower-level seats sell for $35 each, and tickets for upper-level seats sell for $25 each. The theater sells 350 tickets for $10,250. 
+
+
+How many tickets of each type were sold?’
+  
+
+
+
+	A system of equations is shown.
+  
+
+
+
+What is a solution to the system?
+
+
+  
+
+	  
+
+
+
+	  
+
+	  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	A system of inequalities is given.
+
+
+
+
+
+
+Select all the ordered pairs that represent a solution to the system of inequalities.
+
+
+                                                                  * (2, 4)
+                                                                  * (5, 2)
+                                                                  * (3, 0)
+                                                                  * (-4, 6)
+                                                                  * (-7, -1)
+
+
+	David has 30 coins that total $4.80. All of his coins are dimes, D, and quarters, Q. 
+
+
+Select all of the equations that model David’s coins.
+
+
+                                                                  *                                                                   *                                                                   *                                                                   *                                                                   *                                                                   * 
+
+	A company makes two products, products X and products Y. Some additional details are given.
+ 
+                                                                     * Product X costs $3.50 per unit to make. 
+                                                                     * Product Y costs $2.50 per unit to make. 
+                                                                     * The total costs to make the company's products must not exceed $3,000 per week. 
+                                                                     * At least 1,000 total units must be made each week.
+
+
+Each week the company manufactures x units of product X and y units of product Y, which set of inequalities represents the given constraints?
+  
+
+	EXPRESSIONS, EQUATIONS, AND INEQUALITIES
+1. SIMPLIFYING EXPRESSIONS
+	➕ Simplifying Expressions
+
+
+🔢 Steps:
+                                                                     1. Distribute → Multiply everything inside parentheses
+                                                                     2. Combine Like Terms → Same variable, same power    
+                                                                     3. DONE!!!
+  
+
+🎯 Tips & Tricks
+                                                                        * Distribute to EVERY term inside parentheses
+                                                                        * Watch negative signs → distribute the negative too
+                                                                        * Only combine like terms (same variable & exponent)
+  
+
+⚠️ Common Mistakes
+                                                                        * Forgetting to distribute to all terms ❌
+                                                                        * Combining unlike terms ❌
+                                                                        * Missing negative signs ❌
+
+
+	2. SOLVING EQUATIONS
+	➖Solving Equations      
+🔢 Steps:
+                                                                        1. Distribute → Get rid of parentheses
+                                                                        2. Combine Like Terms → On the same side first
+                                                                        3. Isolate the Variable:
+                                                                        1. Move variables to the left
+                                                                        2. Move constants to the right
+                                                                        3. Use opposite operations
+                                                                        4. Solve for the Variable → Divide or multiply to finish
+
+
+💻 Desmos Backup Method (If You Forget How to Solve)
+🔢 Steps:  
+                                                                        1. Move ALL terms to one side
+                                                                        2. Type into Desmos:
+                                                                        3. Find the x-intercept
+                                                                        4. 👉 That x-value is your solution
+
+
+⚠️ Common Mistakes
+                                                                        * Not moving everything to one side before graphing ❌
+                                                                        * Looking at y-intercept instead of x-intercept ❌
+                                                                        * Typing equation incorrectly ❌
+	
+
+MOST POPULAR OST QUESTIONS ON SIMPLIFYING EXPRESSIONS AND SOLVING EQUATIONS
+	What is the solution to the equation
+
+
+
+
+
+  
+
+	What is the solution to the equation
+
+
+
+
+
+  
+
+	An equation is shown.
+
+
+
+
+
+  
+
+
+
+	This item has two parts.
+
+
+Tia makes an error solving the equation 
+
+
+Part A.
+Select the line where Tia’s error first appears.
+  
+
+
+
+Part B.
+What is the correct solution to 
+
+
+  
+
+
+
+
+
+
+
+	The steps that a student took to solve the linear equation  are shown.
+
+
+  
+
+
+
+A. The student made an error in one of the steps.
+
+
+B. What should be the solution to the original equation?
+
+
+  
+
+	Part A. Select the first equation in which Eleanor makes an error.
+  
+
+
+
+Part B. Create an equation to correct Eleanor’s error identified in Part A.
+  
+
+
+
+
+
+
+
+Part C. What is the correct solution to 
+
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	Fred solved the equation  as shown.
+  
+
+
+
+Fred made an error while solving the equation.
+
+
+A. The student made an error in one of the steps.
+
+
+B. What should be the solution to the original equation?

@@ -1,0 +1,359 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUpgrades(u) {
+      return u is map
+        && u.keys().hasAll(['pace', 'shooting', 'passing', 'defense'])
+        && u.keys().hasOnly(['pace', 'shooting', 'passing', 'defense'])
+        && u.pace is int && u.pace >= 0 && u.pace <= 10
+        && u.shooting is int && u.shooting >= 0 && u.shooting <= 10
+        && u.passing is int && u.passing >= 0 && u.passing <= 10
+        && u.defense is int && u.defense >= 0 && u.defense <= 10;
+    }
+
+    function isValidWeeklyLeague(w) {
+      return w is map
+        && w.keys().hasAll(['division', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points'])
+        && w.keys().hasOnly(['division', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points'])
+        && w.division in ['Rising', 'Star', 'Legends']
+        && w.played is int && w.played >= 0 && w.played <= 20
+        && w.won is int && w.won >= 0 && w.won <= 20
+        && w.drawn is int && w.drawn >= 0 && w.drawn <= 20
+        && w.lost is int && w.lost >= 0 && w.lost <= 20
+        && w.gf is int && w.gf >= 0 && w.gf <= 500
+        && w.ga is int && w.ga >= 0 && w.ga <= 500
+        && w.points is int && w.points >= 0 && w.points <= 60;
+    }
+
+    function isValidTournamentState(t) {
+      return t is map
+        && t.keys().hasAll(['active', 'round', 'wins', 'cupName'])
+        && t.keys().hasOnly(['active', 'round', 'wins', 'cupName'])
+        && t.active is bool
+        && t.round is int && t.round >= 0 && t.round <= 4
+        && t.wins is int && t.wins >= 0 && t.wins <= 100
+        && t.cupName is string && t.cupName.size() <= 60;
+    }
+
+    function isValidTopicStats(ts) {
+      return ts is map && ts.keys().size() <= 15;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'correctCount', 'incorrectCount',
+          'streak', 'bestStreak', 'coins', 'matchesPlayed',
+          'matchesWon', 'goalsScored', 'careerTier', 'careerMatchIndex',
+          'equippedKit', 'unlockedKits', 'trophies', 'squadUpgrades',
+          'topicStats', 'weeklyLeague', 'tournamentState', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'correctCount', 'incorrectCount',
+          'streak', 'bestStreak', 'coins', 'matchesPlayed',
+          'matchesWon', 'goalsScored', 'careerTier', 'careerMatchIndex',
+          'equippedKit', 'unlockedKits', 'trophies', 'squadUpgrades',
+          'topicStats', 'weeklyLeague', 'tournamentState', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000000
+        && data.incorrectCount is int && data.incorrectCount >= 0 && data.incorrectCount <= 1000000
+        && data.streak is int && data.streak >= 0 && data.streak <= 100000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 100000
+        && data.coins is int && data.coins >= 0 && data.coins <= 10000000
+        && data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000
+        && data.matchesWon is int && data.matchesWon >= 0 && data.matchesWon <= 100000
+        && data.goalsScored is int && data.goalsScored >= 0 && data.goalsScored <= 1000000
+        && data.careerTier is int && data.careerTier >= 0 && data.careerTier <= 3
+        && data.careerMatchIndex is int && data.careerMatchIndex >= 0 && data.careerMatchIndex <= 10
+        && data.equippedKit is string && data.equippedKit.size() >= 1 && data.equippedKit.size() <= 40
+        && data.unlockedKits is list && data.unlockedKits.size() >= 1 && data.unlockedKits.size() <= 20 && data.unlockedKits[0] is string
+        && data.trophies is list && data.trophies.size() <= 30 && (data.trophies.size() == 0 || data.trophies[0] is string)
+        && isValidUpgrades(data.squadUpgrades)
+        && isValidTopicStats(data.topicStats)
+        && isValidWeeklyLeague(data.weeklyLeague)
+        && isValidTournamentState(data.tournamentState)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'correctCount', 'incorrectCount',
+          'accuracy', 'score', 'matchesWon', 'trophiesCount',
+          'division', 'isPublic', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'correctCount', 'incorrectCount',
+          'accuracy', 'score', 'matchesWon', 'trophiesCount',
+          'division', 'isPublic', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000000
+        && data.incorrectCount is int && data.incorrectCount >= 0 && data.incorrectCount <= 1000000
+        && data.accuracy is int && data.accuracy >= 0 && data.accuracy <= 100
+        && data.score is int && data.score >= 0 && data.score <= 10000000
+        && data.matchesWon is int && data.matchesWon >= 0 && data.matchesWon <= 100000
+        && data.trophiesCount is int && data.trophiesCount >= 0 && data.trophiesCount <= 30
+        && data.division in ['Rising', 'Star', 'Legends']
+        && data.isPublic is bool && data.isPublic == true
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIceList(arr) {
+      return arr is list
+        && arr.size() <= 15
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 600));
+    }
+
+    function isValidH2HGate(g) {
+      return g is map
+        && g.keys().hasAll([
+          'roundId', 'mode', 'questionId',
+          'hostDone', 'hostCorrect', 'hostAccepted',
+          'guestDone', 'guestCorrect', 'guestAccepted'
+        ])
+        && g.keys().hasOnly([
+          'roundId', 'mode', 'questionId',
+          'hostDone', 'hostCorrect', 'hostAccepted',
+          'guestDone', 'guestCorrect', 'guestAccepted'
+        ])
+        && g.roundId is int && g.roundId >= 0 && g.roundId <= 100
+        && g.mode in ['none', 'warmup', 'halftime', 'powerplay']
+        && g.questionId is string && g.questionId.size() <= 40
+        && g.hostDone is bool
+        && g.hostCorrect is bool
+        && g.hostAccepted is bool
+        && g.guestDone is bool
+        && g.guestCorrect is bool
+        && g.guestAccepted is bool;
+    }
+
+    function isValidH2HRoom(data) {
+      return data.keys().hasAll([
+          'roomCode', 'hostUid', 'hostName', 'hostKitId', 'hostUpgrades',
+          'guestUid', 'guestName', 'guestKitId', 'topicId', 'halfDurationSec',
+          'status', 'offerSdp', 'answerSdp', 'hostIce', 'guestIce', 'gate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode', 'hostUid', 'hostName', 'hostKitId', 'hostUpgrades',
+          'guestUid', 'guestName', 'guestKitId', 'topicId', 'halfDurationSec',
+          'status', 'offerSdp', 'answerSdp', 'hostIce', 'guestIce', 'gate',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.hostKitId is string && data.hostKitId.size() >= 1 && data.hostKitId.size() <= 40
+        && isValidUpgrades(data.hostUpgrades)
+        && data.guestUid is string && (data.guestUid == '' || isValidId(data.guestUid))
+        && data.guestName is string && data.guestName.size() <= 80
+        && data.guestKitId is string && data.guestKitId.size() <= 40
+        && data.topicId in [
+          'all', 'lazy-way', 'data-analysis', 'polynomials', 'functions',
+          'quadratics', 'exponentials', 'linear', 'systems',
+          'simplifying-expressions', 'equations-inequalities'
+        ]
+        && data.halfDurationSec in [45, 60, 90]
+        && data.status in ['waiting', 'ready', 'finished']
+        && data.offerSdp is string && data.offerSdp.size() >= 10 && data.offerSdp.size() <= 20000
+        && data.answerSdp is string && data.answerSdp.size() <= 20000
+        && isValidIceList(data.hostIce)
+        && isValidIceList(data.guestIce)
+        && isValidH2HGate(data.gate)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'correctCount', 'incorrectCount',
+          'streak', 'bestStreak', 'coins', 'matchesPlayed',
+          'matchesWon', 'goalsScored', 'careerTier', 'careerMatchIndex',
+          'equippedKit', 'unlockedKits', 'trophies', 'squadUpgrades',
+          'topicStats', 'weeklyLeague', 'tournamentState', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'correctCount', 'incorrectCount',
+          'accuracy', 'score', 'matchesWon', 'trophiesCount',
+          'division', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /h2h_rooms/{roomCode} {
+      allow get: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && (resource == null || existing().status == 'waiting' || request.auth.uid == existing().hostUid || request.auth.uid == existing().guestUid);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidH2HRoom(incoming())
+        && incoming().roomCode == roomCode
+        && incoming().hostUid == request.auth.uid
+        && incoming().guestUid == ''
+        && incoming().guestName == ''
+        && incoming().guestKitId == ''
+        && incoming().status == 'waiting'
+        && incoming().answerSdp == ''
+        && incoming().gate.roundId == 0
+        && incoming().gate.mode == 'none'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidH2HRoom(incoming())
+        && existing().status != 'finished'
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: GuestJoin
+          (
+            existing().status == 'waiting'
+            && existing().guestUid == ''
+            && request.auth.uid != existing().hostUid
+            && incoming().guestUid == request.auth.uid
+            && incoming().guestName.size() >= 1
+            && incoming().guestKitId.size() >= 1
+            && incoming().answerSdp.size() >= 10
+            && incoming().status == 'ready'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestUid', 'guestName', 'guestKitId', 'answerSdp', 'guestIce', 'status', 'updatedAt'
+            ])
+          )
+          // Action: HostIce
+          || (
+            request.auth.uid == existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostIce', 'updatedAt'])
+          )
+          // Action: GuestIce
+          || (
+            request.auth.uid == existing().guestUid
+            && existing().guestUid != ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestIce', 'updatedAt'])
+          )
+          // Action: HostGatePush (starts a new synchronized OST problem round)
+          || (
+            request.auth.uid == existing().hostUid
+            && incoming().gate.roundId == existing().gate.roundId + 1
+            && incoming().gate.mode in ['warmup', 'halftime', 'powerplay']
+            && incoming().gate.questionId.size() >= 1
+            && incoming().gate.hostDone == false
+            && incoming().gate.hostCorrect == false
+            && incoming().gate.hostAccepted == false
+            && incoming().gate.guestDone == false
+            && incoming().gate.guestCorrect == false
+            && incoming().gate.guestAccepted == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gate', 'updatedAt'])
+          )
+          // Action: HostGateRespond (updates host completion/acceptance without touching guest fields)
+          || (
+            request.auth.uid == existing().hostUid
+            && incoming().gate.roundId == existing().gate.roundId
+            && incoming().gate.mode == existing().gate.mode
+            && incoming().gate.questionId == existing().gate.questionId
+            && incoming().gate.guestDone == existing().gate.guestDone
+            && incoming().gate.guestCorrect == existing().gate.guestCorrect
+            && incoming().gate.guestAccepted == existing().gate.guestAccepted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gate', 'updatedAt'])
+          )
+          // Action: GuestGateRespond (updates guest completion/acceptance without touching host fields)
+          || (
+            request.auth.uid == existing().guestUid
+            && existing().guestUid != ''
+            && incoming().gate.roundId == existing().gate.roundId
+            && incoming().gate.mode == existing().gate.mode
+            && incoming().gate.questionId == existing().gate.questionId
+            && incoming().gate.hostDone == existing().gate.hostDone
+            && incoming().gate.hostCorrect == existing().gate.hostCorrect
+            && incoming().gate.hostAccepted == existing().gate.hostAccepted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gate', 'updatedAt'])
+          )
+          // Action: FinishRoom
+          || (
+            (request.auth.uid == existing().hostUid || request.auth.uid == existing().guestUid)
+            && incoming().status == 'finished'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}

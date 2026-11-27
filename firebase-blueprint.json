@@ -1,0 +1,308 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player profile, OST review stats, career, tournament, and weekly league save data.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Total Algebra 1 OST questions answered correctly"
+        },
+        "incorrectCount": {
+          "type": "integer",
+          "description": "Total Algebra 1 OST questions answered incorrectly"
+        },
+        "streak": {
+          "type": "integer"
+        },
+        "bestStreak": {
+          "type": "integer"
+        },
+        "coins": {
+          "type": "integer"
+        },
+        "matchesPlayed": {
+          "type": "integer"
+        },
+        "matchesWon": {
+          "type": "integer"
+        },
+        "goalsScored": {
+          "type": "integer"
+        },
+        "careerTier": {
+          "type": "integer"
+        },
+        "careerMatchIndex": {
+          "type": "integer"
+        },
+        "equippedKit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "unlockedKits": {
+          "type": "array",
+          "description": "List of unlocked kit IDs (max 20)"
+        },
+        "trophies": {
+          "type": "array",
+          "description": "List of earned trophy IDs (max 30)"
+        },
+        "squadUpgrades": {
+          "type": "object",
+          "description": "Upgrade levels for pace, shooting, passing, defense"
+        },
+        "topicStats": {
+          "type": "object",
+          "description": "Per-topic correct and incorrect counts"
+        },
+        "weeklyLeague": {
+          "type": "object",
+          "description": "Weekly 20-match ranked block progress and division"
+        },
+        "tournamentState": {
+          "type": "object",
+          "description": "Current knockout tournament run state"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "correctCount",
+        "incorrectCount",
+        "streak",
+        "bestStreak",
+        "coins",
+        "matchesPlayed",
+        "matchesWon",
+        "goalsScored",
+        "careerTier",
+        "careerMatchIndex",
+        "equippedKit",
+        "unlockedKits",
+        "trophies",
+        "squadUpgrades",
+        "topicStats",
+        "weeklyLeague",
+        "tournamentState",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII leaderboard record for top OST Legends players.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "incorrectCount": {
+          "type": "integer"
+        },
+        "accuracy": {
+          "type": "integer"
+        },
+        "score": {
+          "type": "integer"
+        },
+        "matchesWon": {
+          "type": "integer"
+        },
+        "trophiesCount": {
+          "type": "integer"
+        },
+        "division": {
+          "type": "string",
+          "enum": ["Rising", "Star", "Legends"],
+          "maxLength": 20
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "correctCount",
+        "incorrectCount",
+        "accuracy",
+        "score",
+        "matchesWon",
+        "trophiesCount",
+        "division",
+        "isPublic",
+        "updatedAt"
+      ]
+    },
+    "H2HRoom": {
+      "title": "H2HRoom",
+      "description": "Live 2-device head-to-head WebRTC signaling room and synchronized OST problem readiness gate.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hostKitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "hostUpgrades": {
+          "type": "object",
+          "description": "Host squad upgrade levels (pace, shooting, passing, defense)"
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "guestKitId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "halfDurationSec": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "ready", "finished"],
+          "maxLength": 20
+        },
+        "offerSdp": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "answerSdp": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "hostIce": {
+          "type": "array",
+          "description": "Bounded list of host WebRTC ICE candidate JSON strings (max 15)"
+        },
+        "guestIce": {
+          "type": "array",
+          "description": "Bounded list of guest WebRTC ICE candidate JSON strings (max 15)"
+        },
+        "gate": {
+          "type": "object",
+          "description": "Synchronized OST problem and dual-acceptance barrier state"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "hostKitId",
+        "hostUpgrades",
+        "guestUid",
+        "guestName",
+        "guestKitId",
+        "topicId",
+        "halfDurationSec",
+        "status",
+        "offerSdp",
+        "answerSdp",
+        "hostIce",
+        "guestIce",
+        "gate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only private save profile and OST analytics."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public top-players leaderboard entries without PII."
+    },
+    "/h2h_rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/H2HRoom"
+      },
+      "description": "Two-device head-to-head WebRTC room code signaling and synchronized OST problem barrier."
+    }
+  }
+}

@@ -1,0 +1,1356 @@
+import { soundEngine } from '../audio/soundEngine';
+import { H2HSnapshot, KitDef, MatchControlMode, SquadUpgrades, TeamDef } from '../types/game';
+
+export const WORLD_W = 1200;
+export const WORLD_H = 720;
+export const PITCH_L = 90;
+export const PITCH_R = 1110;
+export const PITCH_T = 70;
+export const PITCH_B = 650;
+export const PITCH_CX = (PITCH_L + PITCH_R) / 2;
+export const PITCH_CY = (PITCH_T + PITCH_B) / 2;
+export const GOAL_TOP = 295;
+export const GOAL_BOT = 425;
+export const GOAL_DEPTH = 44;
+
+export interface PlayerEntity {
+  id: string;
+  team: 'home' | 'away';
+  role: 'gk' | 'def' | 'mid' | 'fwd';
+  number: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  homeX: number;
+  homeY: number;
+  facingX: number;
+  facingY: number;
+  stamina: number; // 0..100
+  stride: number;
+  tackleTimer: number;
+  tackleCooldown: number;
+  skillTimer: number;
+  skillCooldown: number;
+  stunTimer: number;
+  kickCooldown: number;
+  gkHoldTimer: number;
+  skinColor: string;
+  hairColor: string;
+  hairStyle: 'quiff' | 'afro' | 'bald' | 'ponytail' | 'fade';
+  hasBeard: boolean;
+  bootColor: string;
+}
+
+export interface BallEntity {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  spin: number;
+  ownerId: string | null;
+  lastTouchTeam: 'home' | 'away' | null;
+  trail: { x: number; y: number; z: number }[];
+}
+
+export interface InputState {
+  moveX: number;
+  moveY: number;
+  sprint: boolean;
+  passPressed: boolean;
+  throughPressed: boolean;
+  shootHeld: boolean;
+  shootReleased: boolean;
+  switchPressed: boolean;
+  tacklePressed: boolean;
+  skillPressed?: boolean;
+}
+
+export interface NetRipple {
+  y: number;
+  strength: number;
+  time: number;
+}
+
+export interface PitchParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface PitchCallout {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface EngineStats {
+  homeGoals: number;
+  awayGoals: number;
+  homeShots: number;
+  awayShots: number;
+  homePossessionTicks: number;
+  awayPossessionTicks: number;
+  clockSec: number;
+  half: 1 | 2;
+  phase: 'kickoff' | 'playing' | 'goal' | 'halftime' | 'fulltime';
+  goalScorerTeam: 'home' | 'away' | null;
+  phaseTimer: number;
+  ostPowerCharge: number; // 0..100
+  homeBoostTimer: number;
+  awayBoostTimer: number;
+  shotCharge: number;
+  p2ShotCharge: number;
+}
+
+export interface FootballEngineOptions {
+  homeKit: KitDef;
+  awayTeam: TeamDef;
+  upgrades: SquadUpgrades;
+  controlMode: MatchControlMode;
+  halfDurationSec: number;
+  initialBoostSec?: number;
+  onGoal: (team: 'home' | 'away') => void;
+  onHalftime: () => void;
+  onFulltime: () => void;
+}
+
+const SKIN_TONES = ['#f5cba7', '#e0ac69', '#c68642', '#8d5524', '#f1c27d'];
+const HAIR_COLORS = ['#3b1f0e', '#1e1b18', '#5c3317', '#0f172a', '#d9a441'];
+const HAIR_STYLES: PlayerEntity['hairStyle'][] = ['quiff', 'afro', 'bald', 'ponytail', 'fade'];
+const BOOT_COLORS = ['#ffffff', '#fde047', '#38bdf8', '#fb923c', '#f43f5e'];
+
+export class FootballEngine {
+  public players: PlayerEntity[] = [];
+  public ball: BallEntity;
+  public stats: EngineStats;
+  public p1Id = 'home-4';
+  public p2Id: string | null = null;
+  public cam = { x: PITCH_CX, y: PITCH_CY, zoom: 1.0, shake: 0 };
+  public leftNetRipple: NetRipple | null = null;
+  public rightNetRipple: NetRipple | null = null;
+  public particles: PitchParticle[] = [];
+  public callouts: PitchCallout[] = [];
+
+  private opts: FootballEngineOptions;
+  private p1Buffer: { action: 'pass' | 'through' | 'tackle' | 'switch' | 'skill' | null; timer: number } = { action: null, timer: 0 };
+  private p2Buffer: { action: 'pass' | 'through' | 'tackle' | 'switch' | 'skill' | null; timer: number } = { action: null, timer: 0 };
+  private p1WasShooting = false;
+  private p2WasShooting = false;
+  private aiDecisionTimer = 0;
+
+  constructor(opts: FootballEngineOptions) {
+    this.opts = opts;
+    this.ball = {
+      x: PITCH_CX,
+      y: PITCH_CY,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      spin: 0,
+      ownerId: null,
+      lastTouchTeam: null,
+      trail: [],
+    };
+    this.stats = {
+      homeGoals: 0,
+      awayGoals: 0,
+      homeShots: 0,
+      awayShots: 0,
+      homePossessionTicks: 1,
+      awayPossessionTicks: 1,
+      clockSec: 0,
+      half: 1,
+      phase: 'kickoff',
+      goalScorerTeam: null,
+      phaseTimer: 1.1,
+      ostPowerCharge: 35,
+      homeBoostTimer: opts.initialBoostSec ?? 0,
+      awayBoostTimer: 0,
+      shotCharge: 0,
+      p2ShotCharge: 0,
+    };
+    this.spawnTeams();
+    if (opts.controlMode === 'coop') {
+      this.p2Id = 'home-3';
+    } else if (opts.controlMode === 'versus' || opts.controlMode === 'online') {
+      this.p2Id = 'away-4';
+    }
+  }
+
+  private spawnTeams() {
+    const homeSpots: { role: PlayerEntity['role']; x: number; y: number; num: number }[] = [
+      { role: 'gk', x: PITCH_L + 34, y: PITCH_CY, num: 1 },
+      { role: 'def', x: PITCH_CX - 250, y: PITCH_CY - 125, num: 4 },
+      { role: 'def', x: PITCH_CX - 250, y: PITCH_CY + 125, num: 5 },
+      { role: 'mid', x: PITCH_CX - 115, y: PITCH_CY - 65, num: 8 },
+      { role: 'fwd', x: PITCH_CX - 48, y: PITCH_CY + 10, num: 10 },
+    ];
+    const awaySpots: { role: PlayerEntity['role']; x: number; y: number; num: number }[] = [
+      { role: 'gk', x: PITCH_R - 34, y: PITCH_CY, num: 1 },
+      { role: 'def', x: PITCH_CX + 250, y: PITCH_CY - 125, num: 3 },
+      { role: 'def', x: PITCH_CX + 250, y: PITCH_CY + 125, num: 6 },
+      { role: 'mid', x: PITCH_CX + 125, y: PITCH_CY + 70, num: 7 },
+      { role: 'fwd', x: PITCH_CX + 58, y: PITCH_CY - 10, num: 9 },
+    ];
+
+    this.players = [];
+    homeSpots.forEach((s, idx) => {
+      this.players.push({
+        id: `home-${idx}`,
+        team: 'home',
+        role: s.role,
+        number: s.num,
+        x: s.x,
+        y: s.y,
+        vx: 0,
+        vy: 0,
+        homeX: s.x,
+        homeY: s.y,
+        facingX: 1,
+        facingY: 0,
+        stamina: 100,
+        stride: 0,
+        tackleTimer: 0,
+        tackleCooldown: 0,
+        skillTimer: 0,
+        skillCooldown: 0,
+        stunTimer: 0,
+        kickCooldown: 0,
+        gkHoldTimer: 0,
+        skinColor: SKIN_TONES[idx % SKIN_TONES.length],
+        hairColor: HAIR_COLORS[idx % HAIR_COLORS.length],
+        hairStyle: HAIR_STYLES[idx % HAIR_STYLES.length],
+        hasBeard: idx === 1 || idx === 4,
+        bootColor: BOOT_COLORS[idx % BOOT_COLORS.length],
+      });
+    });
+
+    awaySpots.forEach((s, idx) => {
+      this.players.push({
+        id: `away-${idx}`,
+        team: 'away',
+        role: s.role,
+        number: s.num,
+        x: s.x,
+        y: s.y,
+        vx: 0,
+        vy: 0,
+        homeX: s.x,
+        homeY: s.y,
+        facingX: -1,
+        facingY: 0,
+        stamina: 100,
+        stride: 0,
+        tackleTimer: 0,
+        tackleCooldown: 0,
+        skillTimer: 0,
+        skillCooldown: 0,
+        stunTimer: 0,
+        kickCooldown: 0,
+        gkHoldTimer: 0,
+        skinColor: SKIN_TONES[(idx + 2) % SKIN_TONES.length],
+        hairColor: HAIR_COLORS[(idx + 1) % HAIR_COLORS.length],
+        hairStyle: HAIR_STYLES[(idx + 2) % HAIR_STYLES.length],
+        hasBeard: idx === 2 || idx === 3,
+        bootColor: BOOT_COLORS[(idx + 1) % BOOT_COLORS.length],
+      });
+    });
+  }
+
+  public resetPositionsForKickoff() {
+    this.ball.x = PITCH_CX;
+    this.ball.y = PITCH_CY;
+    this.ball.z = 0;
+    this.ball.vx = 0;
+    this.ball.vy = 0;
+    this.ball.vz = 0;
+    this.ball.spin = 0;
+    this.ball.ownerId = null;
+    this.ball.trail = [];
+    this.players.forEach((p) => {
+      p.x = p.homeX;
+      p.y = p.homeY;
+      p.vx = 0;
+      p.vy = 0;
+      p.tackleTimer = 0;
+      p.skillTimer = 0;
+      p.stunTimer = 0;
+      p.kickCooldown = 0;
+      p.gkHoldTimer = 0;
+      p.facingX = p.team === 'home' ? 1 : -1;
+      p.facingY = 0;
+    });
+    this.p1Id = 'home-4';
+    if (this.opts.controlMode === 'coop') this.p2Id = 'home-3';
+    else if (this.opts.controlMode === 'versus' || this.opts.controlMode === 'online') this.p2Id = 'away-4';
+  }
+
+  public startSecondHalf() {
+    this.stats.half = 2;
+    this.stats.clockSec = 0;
+    this.stats.phase = 'kickoff';
+    this.stats.phaseTimer = 1.0;
+    this.players.forEach((p) => {
+      p.stamina = Math.min(100, p.stamina + 45);
+    });
+    this.resetPositionsForKickoff();
+    soundEngine.whistle(false);
+  }
+
+  public applyOstBoost(seconds = 14, team: 'home' | 'away' = 'home') {
+    if (team === 'home') {
+      this.stats.homeBoostTimer = Math.max(this.stats.homeBoostTimer, seconds);
+    } else {
+      this.stats.awayBoostTimer = Math.max(this.stats.awayBoostTimer, seconds);
+    }
+    this.stats.ostPowerCharge = 0;
+    this.players.forEach((p) => {
+      if (p.team === team) p.stamina = 100;
+    });
+  }
+
+  private spawnBurst(x: number, y: number, color: string, count: number, speed = 120) {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+      const spd = speed * (0.45 + Math.random() * 0.75);
+      this.particles.push({
+        x,
+        y,
+        z: 2 + Math.random() * 6,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        vz: 45 + Math.random() * 85,
+        color,
+        size: 2.2 + Math.random() * 2.4,
+        life: 0.48 + Math.random() * 0.25,
+        maxLife: 0.72,
+      });
+    }
+    if (this.particles.length > 90) {
+      this.particles.splice(0, this.particles.length - 90);
+    }
+  }
+
+  private addCallout(x: number, y: number, text: string, color = '#fde047') {
+    this.callouts.push({
+      x,
+      y,
+      text,
+      color,
+      life: 1.05,
+      maxLife: 1.05,
+    });
+    if (this.callouts.length > 6) {
+      this.callouts.shift();
+    }
+  }
+
+  private updateEffects(dt: number) {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.z = Math.max(0, pt.z + pt.vz * dt);
+      pt.vz -= 360 * dt;
+      pt.vx *= Math.pow(0.15, dt);
+      pt.vy *= Math.pow(0.15, dt);
+    }
+    for (let i = this.callouts.length - 1; i >= 0; i--) {
+      const c = this.callouts[i];
+      c.life -= dt;
+      c.y -= 24 * dt;
+      if (c.life <= 0) {
+        this.callouts.splice(i, 1);
+      }
+    }
+  }
+
+  public update(dtRaw: number, p1Input: InputState, p2Input?: InputState) {
+    const dt = Math.min(0.033, dtRaw);
+
+    this.updateEffects(dt);
+
+    if (this.leftNetRipple) {
+      this.leftNetRipple.time += dt;
+      this.leftNetRipple.strength *= Math.pow(0.08, dt);
+      if (this.leftNetRipple.strength < 0.4) this.leftNetRipple = null;
+    }
+    if (this.rightNetRipple) {
+      this.rightNetRipple.time += dt;
+      this.rightNetRipple.strength *= Math.pow(0.08, dt);
+      if (this.rightNetRipple.strength < 0.4) this.rightNetRipple = null;
+    }
+
+    if (this.stats.homeBoostTimer > 0) {
+      this.stats.homeBoostTimer = Math.max(0, this.stats.homeBoostTimer - dt);
+    }
+    if (this.stats.awayBoostTimer > 0) {
+      this.stats.awayBoostTimer = Math.max(0, this.stats.awayBoostTimer - dt);
+    }
+
+    if (this.stats.phase === 'halftime' || this.stats.phase === 'fulltime') {
+      this.updateCamera(dt);
+      return;
+    }
+
+    if (this.stats.phase === 'kickoff') {
+      this.stats.phaseTimer -= dt;
+      this.updateCamera(dt);
+      if (this.stats.phaseTimer <= 0) {
+        this.stats.phase = 'playing';
+        soundEngine.whistle(false);
+      }
+      return;
+    }
+
+    if (this.stats.phase === 'goal') {
+      this.stats.phaseTimer -= dt;
+      this.updateBallPhysics(dt, true);
+      this.players.forEach((p) => {
+        if (p.team === this.stats.goalScorerTeam) {
+          p.y += Math.sin(this.stats.phaseTimer * 12 + p.number) * 65 * dt;
+          p.stride += dt * 10;
+        }
+      });
+      this.updateCamera(dt);
+      if (this.stats.phaseTimer <= 0) {
+        this.resetPositionsForKickoff();
+        this.stats.phase = 'kickoff';
+        this.stats.phaseTimer = 0.85;
+      }
+      return;
+    }
+
+    // Playing phase
+    this.stats.clockSec += dt;
+    this.stats.ostPowerCharge = Math.min(100, this.stats.ostPowerCharge + dt * 3.8);
+
+    if (this.stats.clockSec >= this.opts.halfDurationSec) {
+      if (this.stats.half === 1) {
+        this.stats.phase = 'halftime';
+        soundEngine.whistle(true);
+        this.opts.onHalftime();
+      } else {
+        this.stats.phase = 'fulltime';
+        soundEngine.whistle(true);
+        this.opts.onFulltime();
+      }
+      return;
+    }
+
+    // Possession tracking
+    if (this.ball.ownerId) {
+      if (this.ball.ownerId.startsWith('home')) this.stats.homePossessionTicks++;
+      else this.stats.awayPossessionTicks++;
+    }
+
+    // Auto-switch to home teammate if they gain possession
+    if (this.ball.ownerId?.startsWith('home') && this.ball.ownerId !== this.p1Id && this.ball.ownerId !== this.p2Id) {
+      this.p1Id = this.ball.ownerId;
+    }
+    if (
+      (this.opts.controlMode === 'versus' || this.opts.controlMode === 'online') &&
+      this.ball.ownerId?.startsWith('away') &&
+      this.ball.ownerId !== this.p2Id
+    ) {
+      this.p2Id = this.ball.ownerId;
+    }
+
+    this.handleHumanControl(dt, this.p1Id, p1Input, this.p1Buffer, true);
+    if (this.p2Id && p2Input) {
+      this.handleHumanControl(dt, this.p2Id, p2Input, this.p2Buffer, false);
+    }
+
+    this.aiDecisionTimer -= dt;
+    const runAiDecision = this.aiDecisionTimer <= 0;
+    if (runAiDecision) this.aiDecisionTimer = 0.14;
+
+    this.players.forEach((p) => {
+      if (p.kickCooldown > 0) p.kickCooldown = Math.max(0, p.kickCooldown - dt);
+      if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+      if (p.skillCooldown > 0) p.skillCooldown = Math.max(0, p.skillCooldown - dt);
+      if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
+      if (p.gkHoldTimer > 0) p.gkHoldTimer = Math.max(0, p.gkHoldTimer - dt);
+
+      if (p.id === this.p1Id || p.id === this.p2Id) {
+        this.integratePlayer(p, dt);
+        return;
+      }
+      this.updateAiPlayer(p, dt, runAiDecision);
+      this.integratePlayer(p, dt);
+    });
+
+    this.resolvePlayerCollisions();
+    this.updateBallPhysics(dt, false);
+    this.updateCamera(dt);
+  }
+
+  private handleHumanControl(
+    dt: number,
+    playerId: string,
+    input: InputState,
+    buffer: { action: 'pass' | 'through' | 'tackle' | 'switch' | 'skill' | null; timer: number },
+    isP1: boolean
+  ) {
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return;
+
+    // Input buffering (180ms window for crisp FC one-touch combos)
+    if (input.passPressed) buffer = { action: 'pass', timer: 0.18 };
+    else if (input.throughPressed) buffer = { action: 'through', timer: 0.18 };
+    else if (input.skillPressed) buffer = { action: 'skill', timer: 0.18 };
+    else if (input.tacklePressed) buffer = { action: 'tackle', timer: 0.18 };
+    else if (input.switchPressed) buffer = { action: 'switch', timer: 0.18 };
+    else if (buffer.timer > 0) {
+      buffer.timer = Math.max(0, buffer.timer - dt);
+      if (buffer.timer === 0) buffer.action = null;
+    }
+
+    if (isP1) this.p1Buffer = buffer;
+    else this.p2Buffer = buffer;
+
+    // Switch player action
+    if (buffer.action === 'switch' && this.ball.ownerId !== playerId) {
+      this.switchControlledPlayer(player.team, isP1);
+      buffer.action = null;
+      buffer.timer = 0;
+      return;
+    }
+
+    const hasBall = this.ball.ownerId === player.id;
+    const isHome = player.team === 'home';
+    const paceBonus = isHome ? this.opts.upgrades.pace * 6 : 0;
+    const boostMult =
+      (isHome && this.stats.homeBoostTimer > 0) || (!isHome && this.stats.awayBoostTimer > 0)
+        ? 1.18
+        : 1.0;
+
+    if (player.tackleTimer > 0) {
+      player.tackleTimer = Math.max(0, player.tackleTimer - dt);
+    } else if (player.skillTimer > 0) {
+      player.skillTimer = Math.max(0, player.skillTimer - dt);
+    } else if (player.stunTimer <= 0) {
+      const mag = Math.hypot(input.moveX, input.moveY);
+      const nx = mag > 0.05 ? input.moveX / Math.max(1, mag) : 0;
+      const ny = mag > 0.05 ? input.moveY / Math.max(1, mag) : 0;
+
+      const sprinting = input.sprint && player.stamina > 4 && mag > 0.1;
+      if (sprinting) {
+        player.stamina = Math.max(0, player.stamina - dt * 24);
+      } else {
+        player.stamina = Math.min(100, player.stamina + dt * 18);
+      }
+
+      const baseSpeed = (232 + paceBonus) * boostMult;
+      const maxSpeed = sprinting ? baseSpeed * 1.33 : baseSpeed;
+      // Snappy FC-style micro-acceleration on ball & off ball
+      const accel = 1850;
+
+      if (mag > 0.05) {
+        player.vx += (nx * maxSpeed - player.vx) * Math.min(1, (accel * dt) / maxSpeed);
+        player.vy += (ny * maxSpeed - player.vy) * Math.min(1, (accel * dt) / maxSpeed);
+        player.facingX = nx;
+        player.facingY = ny;
+        if (sprinting && Math.random() < dt * 14) {
+          this.particles.push({
+            x: player.x - nx * 8,
+            y: player.y + 11,
+            z: 1,
+            vx: -nx * 35 + (Math.random() - 0.5) * 20,
+            vy: -ny * 20 + (Math.random() - 0.5) * 20,
+            vz: 20,
+            color: 'rgba(134, 239, 172, 0.65)',
+            size: 2.2,
+            life: 0.25,
+            maxLife: 0.25,
+          });
+        }
+      } else {
+        player.vx *= Math.pow(0.0015, dt);
+        player.vy *= Math.pow(0.0015, dt);
+      }
+    }
+
+    // Actions while in possession
+    if (hasBall) {
+      const wasShooting = isP1 ? this.p1WasShooting : this.p2WasShooting;
+      if (buffer.action === 'skill' && player.skillCooldown <= 0 && player.stunTimer <= 0) {
+        this.performSkillMove(player);
+        buffer.action = null;
+        buffer.timer = 0;
+      } else if (input.shootHeld) {
+        const prev = isP1 ? this.stats.shotCharge : this.stats.p2ShotCharge;
+        const next = Math.min(1, prev + dt * 1.95);
+        if (isP1) {
+          this.stats.shotCharge = next;
+          this.p1WasShooting = true;
+        } else {
+          this.stats.p2ShotCharge = next;
+          this.p2WasShooting = true;
+        }
+      } else if (wasShooting || input.shootReleased) {
+        const charge = isP1 ? this.stats.shotCharge : this.stats.p2ShotCharge;
+        this.performShot(player, Math.max(0.32, charge));
+        if (isP1) {
+          this.stats.shotCharge = 0;
+          this.p1WasShooting = false;
+        } else {
+          this.stats.p2ShotCharge = 0;
+          this.p2WasShooting = false;
+        }
+      } else if (buffer.action === 'pass' || buffer.action === 'through') {
+        this.performPass(player, buffer.action === 'through');
+        buffer.action = null;
+        buffer.timer = 0;
+      }
+    } else {
+      if (isP1) {
+        this.stats.shotCharge = 0;
+        this.p1WasShooting = false;
+      } else {
+        this.stats.p2ShotCharge = 0;
+        this.p2WasShooting = false;
+      }
+      // Defending: pass button switches to best defender, shoot/tackle performs slide/lunge tackle
+      if ((buffer.action === 'tackle' || input.shootReleased) && player.tackleCooldown <= 0 && player.stunTimer <= 0) {
+        this.performTackle(player);
+        buffer.action = null;
+        buffer.timer = 0;
+      } else if (buffer.action === 'pass') {
+        this.switchControlledPlayer(player.team, isP1);
+        buffer.action = null;
+        buffer.timer = 0;
+      }
+    }
+  }
+
+  private performSkillMove(player: PlayerEntity) {
+    const goalDir = player.team === 'home' ? 1 : -1;
+    // Lateral step-over cut toward open space or away from nearest defender
+    const nearestDef = this.players
+      .filter((o) => o.team !== player.team && o.role !== 'gk')
+      .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y))[0];
+
+    let cutY = player.facingY;
+    if (nearestDef && Math.hypot(nearestDef.x - player.x, nearestDef.y - player.y) < 95) {
+      cutY = player.y <= nearestDef.y ? -0.68 : 0.68;
+    } else if (Math.abs(cutY) < 0.2) {
+      cutY = player.y > PITCH_CY ? -0.58 : 0.58;
+    }
+
+    const dirX = Math.abs(player.facingX) > 0.25 ? player.facingX : goalDir * 0.85;
+    const len = Math.hypot(dirX, cutY) || 1;
+    const nx = dirX / len;
+    const ny = cutY / len;
+
+    player.vx = nx * 410;
+    player.vy = ny * 410;
+    player.facingX = nx;
+    player.facingY = ny;
+    player.skillTimer = 0.22;
+    player.skillCooldown = 0.85;
+    player.stamina = Math.max(0, player.stamina - 8);
+
+    // Ankle-break any nearby defender trying to dive in
+    this.players.forEach((opp) => {
+      if (opp.team !== player.team && opp.role !== 'gk') {
+        if (Math.hypot(opp.x - player.x, opp.y - player.y) < 52) {
+          opp.stunTimer = Math.max(opp.stunTimer, 0.34);
+        }
+      }
+    });
+
+    this.spawnBurst(player.x, player.y + 8, '#38bdf8', 9, 135);
+    this.addCallout(player.x, player.y - 36, 'SKILL!', '#38bdf8');
+    soundEngine.skill();
+  }
+
+  private switchControlledPlayer(team: 'home' | 'away', isP1: boolean) {
+    const currentId = isP1 ? this.p1Id : this.p2Id;
+    const otherId = isP1 ? this.p2Id : this.p1Id;
+    const ownGoalX = team === 'home' ? PITCH_L : PITCH_R;
+    const candidates = this.players.filter(
+      (p) => p.team === team && p.role !== 'gk' && p.id !== currentId && p.id !== otherId
+    );
+    if (candidates.length === 0) return;
+
+    // FC-style smart switching: prefer players close to ball AND goal-side of the ball
+    candidates.sort((a, b) => {
+      const da = Math.hypot(a.x - this.ball.x, a.y - this.ball.y);
+      const db = Math.hypot(b.x - this.ball.x, b.y - this.ball.y);
+      const goalSideA = Math.abs(a.x - ownGoalX) < Math.abs(this.ball.x - ownGoalX) ? -32 : 0;
+      const goalSideB = Math.abs(b.x - ownGoalX) < Math.abs(this.ball.x - ownGoalX) ? -32 : 0;
+      return da + goalSideA - (db + goalSideB);
+    });
+
+    if (isP1) this.p1Id = candidates[0].id;
+    else this.p2Id = candidates[0].id;
+  }
+
+  public getPassTarget(carrier: PlayerEntity): PlayerEntity | null {
+    const teammates = this.players.filter((p) => p.team === carrier.team && p.id !== carrier.id);
+    let best: PlayerEntity | null = null;
+    let bestScore = -Infinity;
+
+    teammates.forEach((tm) => {
+      const dx = tm.x - carrier.x;
+      const dy = tm.y - carrier.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 25) return;
+      const dot = (dx / dist) * carrier.facingX + (dy / dist) * carrier.facingY;
+      const score = dot * 2.35 - dist / 430 + (tm.role === 'gk' ? -1.45 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = tm;
+      }
+    });
+    return best;
+  }
+
+  private performPass(carrier: PlayerEntity, isThrough: boolean) {
+    const target = this.getPassTarget(carrier);
+    const passStat = carrier.team === 'home' ? this.opts.upgrades.passing * 14 : 0;
+    let dirX = carrier.facingX;
+    let dirY = carrier.facingY;
+    let speed = 530 + passStat;
+
+    if (target) {
+      const lead = isThrough ? 0.38 : 0.16;
+      const tx = target.x + target.vx * lead + (isThrough ? (carrier.team === 'home' ? 88 : -88) : 0);
+      const ty = Math.max(PITCH_T + 24, Math.min(PITCH_B - 24, target.y + target.vy * lead));
+      const dx = tx - this.ball.x;
+      const dy = ty - this.ball.y;
+      const d = Math.hypot(dx, dy) || 1;
+      dirX = dx / d;
+      dirY = dy / d;
+      speed = Math.min(760, Math.max(430, d * 1.54 + (isThrough ? 120 : 40)));
+    }
+
+    this.ball.ownerId = null;
+    this.ball.vx = dirX * speed;
+    this.ball.vy = dirY * speed;
+    this.ball.vz = isThrough ? 140 : 42;
+    this.ball.spin = 0;
+    carrier.kickCooldown = 0.21;
+    soundEngine.kick(0.45);
+  }
+
+  private performShot(carrier: PlayerEntity, charge: number) {
+    const goalX = carrier.team === 'home' ? PITCH_R : PITCH_L;
+    const isHome = carrier.team === 'home';
+    const shootStat = isHome ? this.opts.upgrades.shooting * 18 : 0;
+    const boosted =
+      (isHome && this.stats.homeBoostTimer > 0) || (!isHome && this.stats.awayBoostTimer > 0);
+
+    // EA FC Timed Finishing green sweet spot (66% - 88%)
+    const greenTimed =
+      (carrier.id === this.p1Id || carrier.id === this.p2Id) &&
+      charge >= 0.66 &&
+      charge <= 0.88;
+    const overcharged = charge > 0.94;
+
+    // Aim assist toward open corner based on facingY, or away from opposing GK
+    const oppGk = this.players.find((p) => p.team !== carrier.team && p.role === 'gk');
+    let aimOffsetY = Math.max(-52, Math.min(52, carrier.facingY * 58));
+    if (Math.abs(carrier.facingY) < 0.25 && oppGk) {
+      aimOffsetY = oppGk.y >= PITCH_CY ? -42 : 42;
+    }
+    if (overcharged) {
+      aimOffsetY += (Math.random() - 0.5) * 32;
+    }
+
+    const targetY = PITCH_CY + aimOffsetY;
+    const dx = goalX - this.ball.x;
+    const dy = targetY - this.ball.y;
+    const dist = Math.hypot(dx, dy) || 1;
+
+    const timingMult = greenTimed ? 1.22 : overcharged ? 1.05 : 1.0;
+    const power = (575 + charge * 355 + shootStat) * (boosted ? 1.15 : 1) * timingMult;
+    this.ball.ownerId = null;
+    this.ball.vx = (dx / dist) * power;
+    this.ball.vy = (dy / dist) * power;
+    this.ball.vz = (90 + charge * 175) * (overcharged ? 1.28 : 1);
+
+    // Finesse curl into the corner
+    const curlDir = aimOffsetY >= 0 ? -1 : 1;
+    this.ball.spin = curlDir * (greenTimed ? 250 : charge * (boosted ? 210 : 115));
+    carrier.kickCooldown = 0.25;
+
+    if (isHome) this.stats.homeShots++;
+    else this.stats.awayShots++;
+
+    if (greenTimed) {
+      this.spawnBurst(this.ball.x, this.ball.y, '#4ade80', 12, 165);
+      this.addCallout(carrier.x, carrier.y - 40, 'GREEN TIMING!', '#4ade80');
+      this.cam.shake = Math.max(this.cam.shake, 9);
+    } else {
+      this.cam.shake = Math.max(this.cam.shake, 4 + charge * 6.5);
+    }
+    soundEngine.kick(greenTimed ? 1.0 : 0.75 + charge * 0.25);
+  }
+
+  private performTackle(player: PlayerEntity) {
+    const defStat = player.team === 'home' ? this.opts.upgrades.defense * 16 : 0;
+    const dx = this.ball.x - player.x;
+    const dy = this.ball.y - player.y;
+    const dist = Math.hypot(dx, dy);
+    let tx = player.facingX;
+    let ty = player.facingY;
+    if (dist < 135 && dist > 1) {
+      tx = dx / dist;
+      ty = dy / dist;
+    }
+    const lungeSpeed = 435 + defStat;
+    player.vx = tx * lungeSpeed;
+    player.vy = ty * lungeSpeed;
+    player.facingX = tx;
+    player.facingY = ty;
+    player.tackleTimer = 0.22;
+    player.tackleCooldown = 0.68;
+    this.spawnBurst(player.x, player.y + 12, '#86efac', 6, 85);
+    soundEngine.kick(0.28);
+  }
+
+  private updateAiPlayer(p: PlayerEntity, dt: number, decide: boolean) {
+    const isHome = p.team === 'home';
+    const oppSkill = (this.opts.awayTeam.rating - 60) / 35; // ~0.05..0.9
+    const teamMult = isHome ? 1 + this.opts.upgrades.pace * 0.015 : 0.88 + oppSkill * 0.24;
+
+    if (p.role === 'gk') {
+      // FC-style angle narrowing: step slightly off line toward shooter angle
+      const baseGoalX = isHome ? PITCH_L + 26 : PITCH_R - 26;
+      const ballNearBox = isHome ? this.ball.x < PITCH_L + 300 : this.ball.x > PITCH_R - 300;
+      const stepOut = ballNearBox ? (isHome ? 18 : -18) : 0;
+      const goalX = baseGoalX + stepOut;
+      const targetY = Math.max(GOAL_TOP + 16, Math.min(GOAL_BOT - 16, this.ball.y * 0.65 + PITCH_CY * 0.35));
+      const dx = goalX - p.x;
+      const dy = targetY - p.y;
+      p.vx = dx * 5.6;
+      p.vy = dy * 5.2;
+      p.facingX = isHome ? 1 : -1;
+      p.facingY = 0;
+
+      if (this.ball.ownerId === p.id && p.gkHoldTimer <= 0) {
+        this.performPass(p, false);
+      }
+      return;
+    }
+
+    if (p.tackleTimer > 0) {
+      p.tackleTimer = Math.max(0, p.tackleTimer - dt);
+      return;
+    }
+    if (p.skillTimer > 0) {
+      p.skillTimer = Math.max(0, p.skillTimer - dt);
+      return;
+    }
+    if (p.stunTimer > 0) return;
+
+    const hasBall = this.ball.ownerId === p.id;
+    if (hasBall) {
+      const goalX = isHome ? PITCH_R : PITCH_L;
+      const distToGoal = Math.hypot(goalX - p.x, PITCH_CY - p.y);
+      const dx = goalX - p.x;
+      const dy = (PITCH_CY + Math.sin(this.stats.clockSec * 2 + p.number) * 58) - p.y;
+      const d = Math.hypot(dx, dy) || 1;
+      p.facingX = dx / d;
+      p.facingY = dy / d;
+      const speed = 224 * teamMult;
+      p.vx += (p.facingX * speed - p.vx) * Math.min(1, dt * 8);
+      p.vy += (p.facingY * speed - p.vy) * Math.min(1, dt * 8);
+
+      if (decide) {
+        if (distToGoal < 285) {
+          this.performShot(p, 0.45 + Math.random() * 0.38);
+        } else {
+          const nearestOpp = this.players
+            .filter((o) => o.team !== p.team)
+            .reduce((min, o) => Math.min(min, Math.hypot(o.x - p.x, o.y - p.y)), 999);
+          if (nearestOpp < 78 && Math.random() < 0.74) {
+            this.performPass(p, Math.random() < 0.4);
+          }
+        }
+      }
+      return;
+    }
+
+    // Off-ball FC AI: intelligent forward runs + support triangles + cover shadow defending
+    const teamHasBall = this.ball.ownerId?.startsWith(p.team);
+    const attackDir = isHome ? 1 : -1;
+    const carrier = this.players.find((m) => m.id === this.ball.ownerId);
+
+    let targetX = p.homeX + (this.ball.x - PITCH_CX) * 0.45;
+    let targetY = p.homeY + (this.ball.y - PITCH_CY) * 0.35;
+
+    if (teamHasBall && carrier) {
+      if (p.role === 'fwd') {
+        // Make forward diagonal runs into open wing/half-space ahead of the ball
+        const laneShift = carrier.y < PITCH_CY ? 130 : -130;
+        targetX = Math.max(carrier.x + attackDir * 145, p.homeX + attackDir * 185);
+        targetY = PITCH_CY + laneShift;
+      } else if (p.role === 'mid') {
+        // Offer diagonal support triangle passing option
+        const triangleY = carrier.y > PITCH_CY ? carrier.y - 125 : carrier.y + 125;
+        targetX = carrier.x + attackDir * 65;
+        targetY = triangleY;
+      } else {
+        // Defenders push up to halfway balance without overcommitting
+        targetX = p.homeX + (this.ball.x - PITCH_CX) * 0.35 + attackDir * 60;
+        targetY = p.homeY + (this.ball.y - PITCH_CY) * 0.25;
+      }
+    } else {
+      // Defending: closest AI outfielder presses ball, second-closest drops into cover shadow
+      const teamOutfield = this.players
+        .filter((m) => m.team === p.team && m.role !== 'gk' && m.id !== this.p1Id && m.id !== this.p2Id)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - this.ball.x, a.y - this.ball.y) -
+            Math.hypot(b.x - this.ball.x, b.y - this.ball.y)
+        );
+      const closest = teamOutfield[0];
+      const cover = teamOutfield[1];
+
+      if (closest && closest.id === p.id) {
+        targetX = this.ball.x;
+        targetY = this.ball.y;
+        const distBall = Math.hypot(this.ball.x - p.x, this.ball.y - p.y);
+        if (distBall < 64 && this.ball.ownerId && !this.ball.ownerId.startsWith(p.team) && p.tackleCooldown <= 0 && decide) {
+          if (Math.random() < (isHome ? 0.35 : 0.24 + oppSkill * 0.34)) {
+            this.performTackle(p);
+          }
+        }
+      } else if (cover && cover.id === p.id) {
+        const ownGoalX = isHome ? PITCH_L + 60 : PITCH_R - 60;
+        targetX = this.ball.x * 0.55 + ownGoalX * 0.45;
+        targetY = this.ball.y * 0.65 + PITCH_CY * 0.35;
+      }
+    }
+
+    targetX = Math.max(PITCH_L + 35, Math.min(PITCH_R - 35, targetX));
+    targetY = Math.max(PITCH_T + 28, Math.min(PITCH_B - 28, targetY));
+
+    const dx = targetX - p.x;
+    const dy = targetY - p.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 8) {
+      const speed = 208 * teamMult;
+      p.vx += ((dx / dist) * speed - p.vx) * Math.min(1, dt * 7.5);
+      p.vy += ((dy / dist) * speed - p.vy) * Math.min(1, dt * 7.5);
+      p.facingX = dx / dist;
+      p.facingY = dy / dist;
+    } else {
+      p.vx *= Math.pow(0.02, dt);
+      p.vy *= Math.pow(0.02, dt);
+    }
+  }
+
+  private integratePlayer(p: PlayerEntity, dt: number) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, p.x));
+    p.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, p.y));
+    const speed = Math.hypot(p.vx, p.vy);
+    p.stride += speed * dt * 0.045;
+  }
+
+  private resolvePlayerCollisions() {
+    for (let i = 0; i < this.players.length; i++) {
+      for (let j = i + 1; j < this.players.length; j++) {
+        const a = this.players[i];
+        const b = this.players[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 0.01;
+        const minDist = 26;
+        if (dist < minDist) {
+          const push = (minDist - dist) * 0.5;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          a.x -= nx * push;
+          a.y -= ny * push;
+          b.x += nx * push;
+          b.y += ny * push;
+
+          // Check tackle dispossession
+          if (a.tackleTimer > 0 && this.ball.ownerId === b.id && a.team !== b.team) {
+            this.ball.ownerId = a.id;
+            b.stunTimer = 0.45;
+            this.spawnBurst(this.ball.x, this.ball.y, '#86efac', 7, 110);
+            this.addCallout(a.x, a.y - 36, 'TACKLE!', '#4ade80');
+            soundEngine.kick(0.4);
+          } else if (b.tackleTimer > 0 && this.ball.ownerId === a.id && a.team !== b.team) {
+            this.ball.ownerId = b.id;
+            a.stunTimer = 0.45;
+            this.spawnBurst(this.ball.x, this.ball.y, '#86efac', 7, 110);
+            this.addCallout(b.x, b.y - 36, 'TACKLE!', '#4ade80');
+            soundEngine.kick(0.4);
+          }
+        }
+      }
+    }
+  }
+
+  private updateBallPhysics(dt: number, celebrating: boolean) {
+    if (this.ball.ownerId && !celebrating) {
+      const owner = this.players.find((p) => p.id === this.ball.ownerId);
+      if (owner) {
+        const dribbleTouch = 14 + Math.abs(Math.sin(owner.stride)) * 4.2;
+        this.ball.x = owner.x + owner.facingX * dribbleTouch;
+        this.ball.y = owner.y + owner.facingY * dribbleTouch;
+        this.ball.z = 0;
+        this.ball.vx = owner.vx;
+        this.ball.vy = owner.vy;
+        this.ball.vz = 0;
+        this.ball.lastTouchTeam = owner.team;
+        this.ball.trail = [];
+        return;
+      }
+      this.ball.ownerId = null;
+    }
+
+    // Free ball motion
+    this.ball.trail.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z });
+    if (this.ball.trail.length > 9) this.ball.trail.shift();
+
+    // Subtle Magnus curve from spin
+    if (Math.abs(this.ball.spin) > 5) {
+      const speed = Math.hypot(this.ball.vx, this.ball.vy) || 1;
+      const perpX = -this.ball.vy / speed;
+      const perpY = this.ball.vx / speed;
+      this.ball.vx += perpX * this.ball.spin * dt;
+      this.ball.vy += perpY * this.ball.spin * dt;
+      this.ball.spin *= Math.pow(0.45, dt);
+    }
+
+    this.ball.x += this.ball.vx * dt;
+    this.ball.y += this.ball.vy * dt;
+    this.ball.z += this.ball.vz * dt;
+    this.ball.vz -= 540 * dt; // Gravity
+
+    if (this.ball.z <= 0) {
+      this.ball.z = 0;
+      if (Math.abs(this.ball.vz) > 45) {
+        this.ball.vz = -this.ball.vz * 0.56;
+      } else {
+        this.ball.vz = 0;
+      }
+      // Turf drag
+      this.ball.vx *= Math.pow(0.24, dt);
+      this.ball.vy *= Math.pow(0.24, dt);
+    } else {
+      // Air drag
+      this.ball.vx *= Math.pow(0.72, dt);
+      this.ball.vy *= Math.pow(0.72, dt);
+    }
+
+    // Touchlines (top/bottom)
+    if (this.ball.y < PITCH_T + 8) {
+      this.ball.y = PITCH_T + 8;
+      this.ball.vy = Math.abs(this.ball.vy) * 0.72;
+    } else if (this.ball.y > PITCH_B - 8) {
+      this.ball.y = PITCH_B - 8;
+      this.ball.vy = -Math.abs(this.ball.vy) * 0.72;
+    }
+
+    if (celebrating) {
+      // Keep inside goal net during celebration
+      if (this.ball.x < PITCH_L - GOAL_DEPTH + 10) {
+        this.ball.x = PITCH_L - GOAL_DEPTH + 10;
+        this.ball.vx = Math.abs(this.ball.vx) * 0.3;
+      } else if (this.ball.x > PITCH_R + GOAL_DEPTH - 10) {
+        this.ball.x = PITCH_R + GOAL_DEPTH - 10;
+        this.ball.vx = -Math.abs(this.ball.vx) * 0.3;
+      }
+      return;
+    }
+
+    // Goal detection & posts
+    const inGoalMouthY = this.ball.y > GOAL_TOP + 8 && this.ball.y < GOAL_BOT - 8;
+    const nearTopPost = Math.abs(this.ball.y - GOAL_TOP) <= 10;
+    const nearBotPost = Math.abs(this.ball.y - GOAL_BOT) <= 10;
+
+    if (this.ball.x <= PITCH_L && (nearTopPost || nearBotPost) && this.ball.x >= PITCH_L - 14) {
+      this.ball.vx = Math.abs(this.ball.vx) * 0.8 + 90;
+      this.cam.shake = 9;
+      this.addCallout(PITCH_L + 30, this.ball.y - 16, 'WOODWORK!', '#f87171');
+      soundEngine.postHit();
+    } else if (this.ball.x >= PITCH_R && (nearTopPost || nearBotPost) && this.ball.x <= PITCH_R + 14) {
+      this.ball.vx = -Math.abs(this.ball.vx) * 0.8 - 90;
+      this.cam.shake = 9;
+      this.addCallout(PITCH_R - 30, this.ball.y - 16, 'WOODWORK!', '#f87171');
+      soundEngine.postHit();
+    }
+
+    if (this.ball.x < PITCH_L - 8 && inGoalMouthY) {
+      this.triggerGoal('away');
+      this.leftNetRipple = { y: this.ball.y, strength: 16, time: 0 };
+      return;
+    }
+    if (this.ball.x > PITCH_R + 8 && inGoalMouthY) {
+      this.triggerGoal('home');
+      this.rightNetRipple = { y: this.ball.y, strength: 16, time: 0 };
+      return;
+    }
+
+    // End lines outside goal
+    if (this.ball.x < PITCH_L + 8 && !inGoalMouthY) {
+      this.ball.x = PITCH_L + 8;
+      this.ball.vx = Math.abs(this.ball.vx) * 0.65;
+    } else if (this.ball.x > PITCH_R - 8 && !inGoalMouthY) {
+      this.ball.x = PITCH_R - 8;
+      this.ball.vx = -Math.abs(this.ball.vx) * 0.65;
+    }
+
+    // Ball pickup, GK diving parries & one-touch controls
+    if (this.ball.z < 28) {
+      const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+      for (const p of this.players) {
+        if (p.kickCooldown > 0 || p.stunTimer > 0) continue;
+        const catchRadius = p.role === 'gk' ? 32 : 22;
+        const dist = Math.hypot(this.ball.x - p.x, this.ball.y - p.y);
+        if (dist < catchRadius) {
+          // FC-style Goalkeeper diving parry on scorching shots
+          if (p.role === 'gk' && ballSpeed > 520 && this.ball.lastTouchTeam !== p.team && Math.random() < 0.62) {
+            const outDir = p.team === 'home' ? 1 : -1;
+            const deflectY = (this.ball.y >= p.y ? 1 : -1) * (220 + Math.random() * 140);
+            this.ball.vx = outDir * (260 + Math.random() * 120);
+            this.ball.vy = deflectY;
+            this.ball.vz = 95;
+            this.ball.spin = 0;
+            this.ball.lastTouchTeam = p.team;
+            p.kickCooldown = 0.34;
+            this.cam.shake = Math.max(this.cam.shake, 7);
+            this.spawnBurst(p.x, p.y, '#fde047', 10, 140);
+            this.addCallout(p.x, p.y - 36, 'GREAT SAVE!', '#fde047');
+            soundEngine.save();
+            break;
+          }
+
+          this.ball.ownerId = p.id;
+          this.ball.lastTouchTeam = p.team;
+
+          if (p.role === 'gk') {
+            p.gkHoldTimer = 0.42;
+            if (ballSpeed > 340) {
+              this.addCallout(p.x, p.y - 34, 'SAFE HANDS', '#38bdf8');
+              soundEngine.save();
+            }
+            break;
+          }
+
+          // Auto-switch on pickup
+          if (p.team === 'home' && p.id !== this.p1Id && p.id !== this.p2Id) {
+            this.p1Id = p.id;
+          } else if (
+            (this.opts.controlMode === 'versus' || this.opts.controlMode === 'online') &&
+            p.team === 'away' &&
+            p.id !== this.p2Id
+          ) {
+            this.p2Id = p.id;
+          }
+
+          // FC-style One-Touch Pass when buffered just before receiving!
+          const buf = p.id === this.p1Id ? this.p1Buffer : p.id === this.p2Id ? this.p2Buffer : null;
+          if (buf && (buf.action === 'pass' || buf.action === 'through') && buf.timer > 0) {
+            this.performPass(p, buf.action === 'through');
+            buf.action = null;
+            buf.timer = 0;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  private triggerGoal(scoringTeam: 'home' | 'away') {
+    if (scoringTeam === 'home') this.stats.homeGoals++;
+    else this.stats.awayGoals++;
+    this.stats.phase = 'goal';
+    this.stats.goalScorerTeam = scoringTeam;
+    this.stats.phaseTimer = 2.1;
+    this.ball.vx *= 0.35;
+    this.ball.vy *= 0.35;
+    this.cam.shake = 12;
+    this.spawnBurst(this.ball.x, this.ball.y, '#fde047', 18, 190);
+    this.spawnBurst(this.ball.x, this.ball.y, '#38bdf8', 14, 165);
+    soundEngine.goal();
+    this.opts.onGoal(scoringTeam);
+  }
+
+  private updateCamera(dt: number) {
+    const leadX = this.ball.x + this.ball.vx * 0.14;
+    const leadY = this.ball.y + this.ball.vy * 0.1;
+
+    const nearBox = this.ball.x < PITCH_L + 230 || this.ball.x > PITCH_R - 230;
+    const targetZoom = this.stats.phase === 'goal' ? 1.24 : nearBox ? 1.12 : 1.02;
+
+    this.cam.x += (leadX - this.cam.x) * Math.min(1, dt * 6.5);
+    this.cam.y += (leadY - this.cam.y) * Math.min(1, dt * 6.5);
+    this.cam.zoom += (targetZoom - this.cam.zoom) * Math.min(1, dt * 4.2);
+
+    if (this.cam.shake > 0.1) {
+      this.cam.shake *= Math.pow(0.015, dt);
+    } else {
+      this.cam.shake = 0;
+    }
+  }
+
+  public exportSnapshot(seq: number): H2HSnapshot {
+    const r = (n: number) => Math.round(n * 10) / 10;
+    return {
+      seq,
+      ball: {
+        x: r(this.ball.x),
+        y: r(this.ball.y),
+        z: r(this.ball.z),
+        vx: r(this.ball.vx),
+        vy: r(this.ball.vy),
+        vz: r(this.ball.vz),
+        ownerId: this.ball.ownerId,
+        lastTouchTeam: this.ball.lastTouchTeam,
+      },
+      players: this.players.map((p) => [
+        p.id,
+        r(p.x),
+        r(p.y),
+        r(p.vx),
+        r(p.vy),
+        r(p.facingX),
+        r(p.facingY),
+        Math.round(p.stamina),
+        r(p.tackleTimer),
+        r(p.stunTimer),
+        r(p.kickCooldown),
+      ]),
+      p1Id: this.p1Id,
+      p2Id: this.p2Id,
+      stats: {
+        homeGoals: this.stats.homeGoals,
+        awayGoals: this.stats.awayGoals,
+        homeShots: this.stats.homeShots,
+        awayShots: this.stats.awayShots,
+        homePossessionTicks: this.stats.homePossessionTicks,
+        awayPossessionTicks: this.stats.awayPossessionTicks,
+        clockSec: r(this.stats.clockSec),
+        half: this.stats.half,
+        phase: this.stats.phase,
+        goalScorerTeam: this.stats.goalScorerTeam,
+        phaseTimer: r(this.stats.phaseTimer),
+        ostPowerCharge: Math.round(this.stats.ostPowerCharge),
+        homeBoostTimer: r(this.stats.homeBoostTimer),
+        awayBoostTimer: r(this.stats.awayBoostTimer),
+        shotCharge: r(this.stats.shotCharge),
+        p2ShotCharge: r(this.stats.p2ShotCharge),
+      },
+    };
+  }
+
+  public applyRemoteSnapshot(snap: H2HSnapshot, dtRaw: number) {
+    const dt = Math.min(0.05, Math.max(0.008, dtRaw));
+    const prevPhase = this.stats.phase;
+
+    this.updateEffects(dt);
+
+    if (this.leftNetRipple) {
+      this.leftNetRipple.time += dt;
+      this.leftNetRipple.strength *= Math.pow(0.08, dt);
+      if (this.leftNetRipple.strength < 0.4) this.leftNetRipple = null;
+    }
+    if (this.rightNetRipple) {
+      this.rightNetRipple.time += dt;
+      this.rightNetRipple.strength *= Math.pow(0.08, dt);
+      if (this.rightNetRipple.strength < 0.4) this.rightNetRipple = null;
+    }
+
+    // Trigger goal celebration audio, confetti & net ripple on phase edge
+    if (prevPhase !== 'goal' && snap.stats.phase === 'goal') {
+      soundEngine.goal();
+      this.cam.shake = 12;
+      this.spawnBurst(snap.ball.x, snap.ball.y, '#fde047', 18, 190);
+      if (snap.stats.goalScorerTeam === 'home') {
+        this.rightNetRipple = { y: snap.ball.y, strength: 16, time: 0 };
+      } else {
+        this.leftNetRipple = { y: snap.ball.y, strength: 16, time: 0 };
+      }
+    } else if (prevPhase === 'kickoff' && snap.stats.phase === 'playing') {
+      soundEngine.whistle(false);
+    }
+
+    // Smooth ball sync + trail
+    const ballJump = Math.hypot(snap.ball.x - this.ball.x, snap.ball.y - this.ball.y);
+    if (ballJump > 120) {
+      this.ball.x = snap.ball.x;
+      this.ball.y = snap.ball.y;
+      this.ball.trail = [];
+    } else {
+      const alpha = Math.min(1, dt * 24);
+      this.ball.x += (snap.ball.x - this.ball.x) * alpha;
+      this.ball.y += (snap.ball.y - this.ball.y) * alpha;
+    }
+    this.ball.z = snap.ball.z;
+    this.ball.vx = snap.ball.vx;
+    this.ball.vy = snap.ball.vy;
+    this.ball.vz = snap.ball.vz;
+    this.ball.ownerId = snap.ball.ownerId;
+    this.ball.lastTouchTeam = snap.ball.lastTouchTeam;
+
+    if (!this.ball.ownerId && Math.hypot(this.ball.vx, this.ball.vy) > 120) {
+      this.ball.trail.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z });
+      if (this.ball.trail.length > 9) this.ball.trail.shift();
+    } else {
+      this.ball.trail = [];
+    }
+
+    const byId = new Map<string, H2HSnapshot['players'][number]>();
+    for (const row of snap.players) {
+      byId.set(row[0], row);
+    }
+    this.players.forEach((p) => {
+      const row = byId.get(p.id);
+      if (!row) return;
+      const [, tx, ty, vx, vy, fx, fy, stamina, tackleT, stunT, kickC] = row;
+      const jump = Math.hypot(tx - p.x, ty - p.y);
+      if (jump > 95) {
+        p.x = tx;
+        p.y = ty;
+      } else {
+        const a = Math.min(1, dt * 22);
+        p.x += (tx - p.x) * a;
+        p.y += (ty - p.y) * a;
+      }
+      p.vx = vx;
+      p.vy = vy;
+      p.facingX = fx;
+      p.facingY = fy;
+      p.stamina = stamina;
+      p.tackleTimer = tackleT;
+      p.stunTimer = stunT;
+      p.kickCooldown = kickC;
+      p.stride += Math.hypot(vx, vy) * dt * 0.045;
+    });
+
+    this.p1Id = snap.p1Id;
+    this.p2Id = snap.p2Id;
+    this.stats = { ...snap.stats };
+    this.updateCamera(dt);
+  }
+}

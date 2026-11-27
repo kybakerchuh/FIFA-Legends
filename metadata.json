@@ -1,0 +1,6 @@
+{
+  "name": "OST Legends: Mini-Football Algebra Review",
+  "description": "Fast-paced arcade mini-football game fused with Algebra 1 OST Playbook review, vertical math rendering, career/cup/league modes, Google sign-in, and global leaderboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
