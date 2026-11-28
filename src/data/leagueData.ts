@@ -65,7 +65,7 @@ export const KITS: KitDef[] = [
     secondary: '#3b0764',
     accent: '#fde047',
     unlockCost: 600,
-    unlockRequirement: 'OST Legends Cup',
+    unlockRequirement: 'FIFA LEGENDS Cup',
   },
 ];
 
@@ -90,8 +90,8 @@ export const TROPHIES: TrophyDef[] = [
   },
   {
     id: 'ost-legends-trophy',
-    name: 'OST Legends Championship',
-    description: 'Win the 8-team OST Legends Cup knockout bracket.',
+    name: 'FIFA LEGENDS Championship',
+    description: 'Win the 8-team FIFA LEGENDS Cup knockout bracket.',
     tier: 'Legends',
   },
   {
@@ -395,7 +395,7 @@ export const CAREER_TIERS: CareerStage[] = [
   },
   {
     tier: 3,
-    tierName: 'Tier 4: OST Legends Tier',
+    tierName: 'Tier 4: FIFA LEGENDS Tier',
     opponents: [
       {
         teamId: 'desmos-dynamo',

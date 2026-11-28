@@ -127,7 +127,7 @@ export function createDefaultProfile(uid = 'guest', displayName = 'Guest Striker
       active: false,
       round: 0,
       wins: 0,
-      cupName: 'OST Legends Cup',
+      cupName: 'FIFA LEGENDS Cup',
     },
   };
 }
@@ -174,7 +174,7 @@ export function sanitizeProfileForSave(p: UserProfile, uid: string): Record<stri
       active: Boolean(p.tournamentState.active),
       round: Math.max(0, Math.min(4, Math.round(p.tournamentState.round))),
       wins: Math.max(0, Math.min(100, Math.round(p.tournamentState.wins))),
-      cupName: (p.tournamentState.cupName || 'OST Legends Cup').slice(0, 60),
+      cupName: (p.tournamentState.cupName || 'FIFA LEGENDS Cup').slice(0, 60),
     },
   };
 

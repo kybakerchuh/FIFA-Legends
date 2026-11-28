@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Gamepad2, Pause, Play, Volume2, VolumeX, Zap } from 'lucide-react';
+import { Gamepad2, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX, Zap } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import {
   BallEntity,
@@ -38,6 +38,8 @@ interface PitchCanvasProps {
   remoteP2InputRef?: React.MutableRefObject<InputState>;
   remoteSnapshotRef?: React.MutableRefObject<H2HSnapshot | null>;
   h2hOpponentDisconnected?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 export const PitchCanvas: React.FC<PitchCanvasProps> = ({
@@ -57,6 +59,8 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
   remoteP2InputRef,
   remoteSnapshotRef,
   h2hOpponentDisconnected,
+  isFullscreen = false,
+  onToggleFullscreen,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<FootballEngine | null>(null);
@@ -157,19 +161,32 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     if (engineRefOut) engineRefOut.current = engine;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)
+      ) {
         e.preventDefault();
       }
       keysRef.current.add(e.code);
       if (e.code === 'KeyE' && engine.stats.ostPowerCharge >= 100 && !pausedRef.current) {
         onTriggerOstPowerPlay();
       }
-      if (e.code === 'Escape' && config.competitionMode !== 'h2h') {
+      if ((e.code === 'Escape' || e.code === 'KeyP') && config.competitionMode !== 'h2h') {
         setManualPause((p) => !p);
       }
     };
     const handleKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.code);
+    };
+    const handleBlur = () => {
+      keysRef.current.clear();
+      touchStickRef.current.active = false;
+      touchStickRef.current.x = 0;
+      touchStickRef.current.y = 0;
+      touchBtnsRef.current.sprint = false;
+      touchBtnsRef.current.shoot = false;
     };
     const handleGamepad = () => {
       const gps = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -178,6 +195,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
     window.addEventListener('gamepadconnected', handleGamepad);
     window.addEventListener('gamepaddisconnected', handleGamepad);
     handleGamepad();
@@ -249,30 +267,45 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         passPressed:
           justPressed('KeyJ') ||
           justPressed('KeyF') ||
-          (singlePlayer && justPressed('Space')) ||
+          (singlePlayer && (justPressed('Space') || justPressed('KeyZ'))) ||
           tb.pass ||
           gpPass,
-        throughPressed: justPressed('KeyL') || justPressed('KeyQ') || justPressed('KeyH') || tb.through || gpThrough,
+        throughPressed:
+          justPressed('KeyL') ||
+          justPressed('KeyQ') ||
+          justPressed('KeyH') ||
+          (singlePlayer && (justPressed('KeyV') || justPressed('KeyI'))) ||
+          tb.through ||
+          gpThrough,
         shootHeld:
           k.has('KeyK') ||
           k.has('KeyG') ||
-          (singlePlayer && k.has('Enter')) ||
+          (singlePlayer && (k.has('Enter') || k.has('KeyX'))) ||
           tb.shoot ||
           gpShootHeld,
         shootReleased:
           justReleased('KeyK') ||
           justReleased('KeyG') ||
-          (singlePlayer && justReleased('Enter')) ||
+          (singlePlayer && (justReleased('Enter') || justReleased('KeyX'))) ||
           tbShootRel ||
           gpShootRel,
-        switchPressed: justPressed('KeyU') || justPressed('Tab') || tb.switchBtn || gpSwitch,
+        switchPressed:
+          justPressed('KeyU') ||
+          justPressed('Tab') ||
+          (singlePlayer && (justPressed('KeyR') || justPressed('KeyO'))) ||
+          tb.switchBtn ||
+          gpSwitch,
         tacklePressed:
           justPressed('KeyK') ||
           justPressed('KeyG') ||
-          (singlePlayer && justPressed('Enter')) ||
+          (singlePlayer && (justPressed('Enter') || justPressed('KeyX'))) ||
           tbShootRel ||
           gpShootRel,
-        skillPressed: justPressed('KeyC') || tb.skill || gpSkill,
+        skillPressed:
+          justPressed('KeyC') ||
+          (singlePlayer && (justPressed('KeyM') || justPressed('KeyB'))) ||
+          tb.skill ||
+          gpSkill,
       };
 
       tb.pass = false;
@@ -383,6 +416,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
       window.removeEventListener('gamepadconnected', handleGamepad);
       window.removeEventListener('gamepaddisconnected', handleGamepad);
     };
@@ -394,10 +428,16 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
   const clockLabel = `${mins}:${secs.toString().padStart(2, '0')}`;
 
   return (
-    <div className="relative w-full max-w-[1220px] mx-auto select-none">
+    <div
+      className={
+        isFullscreen
+          ? 'relative w-full max-w-none h-full flex flex-col justify-between mx-auto select-none'
+          : 'relative w-full max-w-[1220px] mx-auto select-none'
+      }
+    >
       {/* Compact Top-Center Broadcast Scoreboard HUD */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5 px-1">
-        <div className="flex items-center gap-2 text-xs text-indigo-200">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 mb-2 px-1 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs text-indigo-200">
           {config.competitionMode === 'h2h' ? (
             <span className="font-menu inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/60 text-cyan-200 font-bold">
               Live H2H · {config.h2hRoomCode}
@@ -406,7 +446,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             <button
               type="button"
               onClick={() => setManualPause((p) => !p)}
-              className="font-menu inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-white font-bold transition-colors"
+              className="font-menu inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-800/65 hover:bg-indigo-700/80 border border-indigo-600/60 text-white font-bold transition-colors"
             >
               {manualPause ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
               {manualPause ? 'Resume' : 'Pause'}
@@ -418,7 +458,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
               soundEngine.muted = !soundEngine.muted;
               setMuted(soundEngine.muted);
             }}
-            className="p-1.5 rounded-lg bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-white"
+            className="p-1.5 rounded-lg bg-indigo-800/65 hover:bg-indigo-700/80 border border-indigo-600/60 text-white"
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -426,10 +466,21 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           <button
             type="button"
             onClick={() => setShowTouchControls((s) => !s)}
-            className="font-menu px-2.5 py-1.5 rounded-lg bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-white font-bold"
+            className="font-menu px-2.5 py-1.5 rounded-lg bg-indigo-800/50 hover:bg-indigo-700/70 border border-indigo-500/50 text-white font-bold backdrop-blur-xs transition-colors"
           >
-            {showTouchControls ? 'Hide Touch Pad' : 'Touch Pad'}
+            {showTouchControls ? 'Hide Pad' : 'On-Screen Pad'}
           </button>
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="font-menu inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-800/50 hover:bg-indigo-700/70 border border-cyan-400/50 text-cyan-200 font-bold backdrop-blur-xs transition-colors"
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{isFullscreen ? 'Exit Full' : 'Full Screen'}</span>
+            </button>
+          )}
           {gamepadConnected && (
             <span className="font-menu inline-flex items-center gap-1 text-cyan-300 font-bold">
               <Gamepad2 className="w-4 h-4" /> Controller Ready
@@ -505,13 +556,18 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       </div>
 
       {/* Pitch Canvas Viewport */}
-      <div className="relative rounded-2xl overflow-hidden border border-indigo-600/70 bg-[#0b1332] shadow-2xl aspect-[16/9.6]">
-        <canvas
-          ref={canvasRef}
-          width={1200}
-          height={720}
-          className="w-full h-full block"
-        />
+      <div className={isFullscreen ? 'flex-1 min-h-0 flex items-center justify-center' : ''}>
+        <div
+          className={`relative rounded-2xl overflow-hidden border border-indigo-600/70 bg-[#0b1332] shadow-2xl aspect-[5/3] ${
+            isFullscreen ? 'w-[min(100%,calc((100dvh-96px)*1.6667))] mx-auto' : 'w-full'
+          }`}
+        >
+          <canvas
+            ref={canvasRef}
+            width={1200}
+            height={720}
+            className="w-full h-full block"
+          />
 
         {/* Dramatic Goal Celebration Banner */}
         {hud.phase === 'goal' && (
@@ -569,57 +625,74 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           </div>
         )}
 
-        {/* Touch Controls Overlay */}
+        {/* Transparent On-Screen Controls Overlay (Touchscreen & Trackpad Friendly) */}
         {showTouchControls && !paused && !manualPause && (
-          <div className="absolute inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none">
-            {/* Virtual Left Stick */}
+          <div className="absolute inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none select-none">
+            {/* Transparent Virtual Left Stick */}
             <div
-              className="pointer-events-auto w-28 h-28 rounded-full bg-indigo-950/60 border-2 border-white/25 relative touch-none flex items-center justify-center"
-              onTouchStart={(e) => {
-                const t = e.touches[0];
+              className="pointer-events-auto w-28 h-28 rounded-full bg-transparent border-2 border-white/25 relative touch-none flex items-center justify-center"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
                 const rect = e.currentTarget.getBoundingClientRect();
                 touchStickRef.current.active = true;
                 touchStickRef.current.startX = rect.left + rect.width / 2;
                 touchStickRef.current.startY = rect.top + rect.height / 2;
-                touchStickRef.current.x = Math.max(-1, Math.min(1, (t.clientX - touchStickRef.current.startX) / 42));
-                touchStickRef.current.y = Math.max(-1, Math.min(1, (t.clientY - touchStickRef.current.startY) / 42));
+                touchStickRef.current.x = Math.max(-1, Math.min(1, (e.clientX - touchStickRef.current.startX) / 42));
+                touchStickRef.current.y = Math.max(-1, Math.min(1, (e.clientY - touchStickRef.current.startY) / 42));
               }}
-              onTouchMove={(e) => {
-                const t = e.touches[0];
-                touchStickRef.current.x = Math.max(-1, Math.min(1, (t.clientX - touchStickRef.current.startX) / 42));
-                touchStickRef.current.y = Math.max(-1, Math.min(1, (t.clientY - touchStickRef.current.startY) / 42));
+              onPointerMove={(e) => {
+                if (!touchStickRef.current.active) return;
+                touchStickRef.current.x = Math.max(-1, Math.min(1, (e.clientX - touchStickRef.current.startX) / 42));
+                touchStickRef.current.y = Math.max(-1, Math.min(1, (e.clientY - touchStickRef.current.startY) / 42));
               }}
-              onTouchEnd={() => {
+              onPointerUp={() => {
+                touchStickRef.current.active = false;
+                touchStickRef.current.x = 0;
+                touchStickRef.current.y = 0;
+              }}
+              onPointerCancel={() => {
                 touchStickRef.current.active = false;
                 touchStickRef.current.x = 0;
                 touchStickRef.current.y = 0;
               }}
             >
-              <div className="w-11 h-11 rounded-full bg-white/80 shadow-md" />
+              <div className="w-11 h-11 rounded-full bg-white/15 border border-white/40 shadow-sm pointer-events-none" />
             </div>
 
-            {/* Action Buttons */}
+            {/* Transparent Action Buttons */}
             <div className="pointer-events-auto flex flex-col items-end gap-2">
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onTouchStart={() => { touchBtnsRef.current.skill = true; }}
-                  className="font-menu w-14 h-11 rounded-xl bg-fuchsia-400/90 text-indigo-950 font-bold text-xs active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    touchBtnsRef.current.skill = true;
+                  }}
+                  className="font-menu w-14 h-11 rounded-xl bg-transparent hover:bg-white/10 border-2 border-fuchsia-300/60 text-fuchsia-200/95 font-bold text-xs active:scale-95 transition-transform drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] touch-none"
                 >
                   SKILL
                 </button>
                 <button
                   type="button"
-                  onTouchStart={() => { touchBtnsRef.current.through = true; }}
-                  className="font-menu w-14 h-11 rounded-xl bg-cyan-400/90 text-indigo-950 font-bold text-xs active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    touchBtnsRef.current.through = true;
+                  }}
+                  className="font-menu w-14 h-11 rounded-xl bg-transparent hover:bg-white/10 border-2 border-cyan-300/60 text-cyan-200/95 font-bold text-xs active:scale-95 transition-transform drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] touch-none"
                 >
                   THRU
                 </button>
                 <button
                   type="button"
-                  onTouchStart={() => { touchBtnsRef.current.sprint = true; }}
-                  onTouchEnd={() => { touchBtnsRef.current.sprint = false; }}
-                  className="font-menu w-14 h-11 rounded-xl bg-amber-400/90 text-indigo-950 font-bold text-xs active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    touchBtnsRef.current.sprint = true;
+                  }}
+                  onPointerUp={() => { touchBtnsRef.current.sprint = false; }}
+                  onPointerLeave={() => { touchBtnsRef.current.sprint = false; }}
+                  onPointerCancel={() => { touchBtnsRef.current.sprint = false; }}
+                  className="font-menu w-14 h-11 rounded-xl bg-transparent hover:bg-white/10 border-2 border-amber-300/60 text-amber-200/95 font-bold text-xs active:scale-95 transition-transform drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] touch-none"
                 >
                   SPRINT
                 </button>
@@ -627,16 +700,24 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onTouchStart={() => { touchBtnsRef.current.pass = true; }}
-                  className="font-menu w-14 h-14 rounded-full bg-emerald-400/90 text-indigo-950 font-black text-xs active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    touchBtnsRef.current.pass = true;
+                  }}
+                  className="font-menu w-14 h-14 rounded-full bg-transparent hover:bg-white/10 border-2 border-emerald-300/65 text-emerald-200/95 font-black text-xs active:scale-95 transition-transform drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] touch-none"
                 >
                   PASS
                 </button>
                 <button
                   type="button"
-                  onTouchStart={() => { touchBtnsRef.current.shoot = true; }}
-                  onTouchEnd={() => { touchBtnsRef.current.shoot = false; }}
-                  className="font-menu w-14 h-14 rounded-full bg-rose-500/90 text-white font-black text-xs active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    touchBtnsRef.current.shoot = true;
+                  }}
+                  onPointerUp={() => { touchBtnsRef.current.shoot = false; }}
+                  onPointerLeave={() => { touchBtnsRef.current.shoot = false; }}
+                  onPointerCancel={() => { touchBtnsRef.current.shoot = false; }}
+                  className="font-menu w-14 h-14 rounded-full bg-transparent hover:bg-white/10 border-2 border-rose-400/70 text-rose-200/95 font-black text-xs active:scale-95 transition-transform drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] touch-none"
                 >
                   SHOOT
                 </button>
@@ -644,14 +725,15 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {/* Controls Bar */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-200/80 px-1">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-indigo-200/80 px-1 shrink-0">
         <div>
           {config.controlMode === 'solo' || config.controlMode === 'online' ? (
             <span>
-              Move: WASD / Arrows · Pass/Switch: J or Space · Shoot/Tackle: Hold &amp; Release K or Enter (Green Zone = Timed Shot!) · Through: L/Q · Skill: C (RB) · Sprint: Shift · Power Play: E
+              Chromebook / Keyboard: Move WASD or Arrows · Pass Space / J / Z · Shoot (Green Zone) K / X / Enter · Thru L / Q / V · Skill C / M · Switch U / Tab · Sprint Shift · Power Play E
             </span>
           ) : (
             <span>
@@ -698,7 +780,7 @@ function renderPitch(
   ctx.fillRect(20, 20, WORLD_W - 40, WORLD_H - 40);
 
   // Perimeter Advertising / OST Boards
-  const boards = ['ALGEBRA 1 OST', 'PLAYBOOK ARENA', 'LOCK IN', 'LEGENDS CUP', 'APRIL 20-21'];
+  const boards = ['FIFA LEGENDS', 'ALGEBRA 1 OST', 'PLAYBOOK ARENA', 'LEGENDS CUP', 'LOCK IN'];
   const boardW = (PITCH_R - PITCH_L) / boards.length;
   boards.forEach((label, i) => {
     const bx = PITCH_L + i * boardW;

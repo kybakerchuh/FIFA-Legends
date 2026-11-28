@@ -6,6 +6,8 @@ import {
   FastForward,
   LogIn,
   LogOut,
+  Maximize2,
+  Minimize2,
   Play,
   Radio,
   Shield,
@@ -16,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { soundEngine } from './audio/soundEngine';
+import { useFullscreen } from './hooks/useFullscreen';
 import { H2HLobbyModal } from './components/H2HLobbyModal';
 import { H2HOstModal } from './components/H2HOstModal';
 import { LeaderboardView } from './components/LeaderboardView';
@@ -78,6 +81,7 @@ function loadGuestProfile(): UserProfile {
 }
 
 export default function App() {
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
   const [activeTab, setActiveTab] = useState<NavTab>('play');
   const [selectedTopic, setSelectedTopic] = useState<TopicId>('all');
   const [controlMode, setControlMode] = useState<MatchControlMode>('solo');
@@ -386,7 +390,7 @@ export default function App() {
             if (nextRound >= 3) {
               if (!nextTrophies.includes('ost-legends-trophy')) {
                 nextTrophies.push('ost-legends-trophy');
-                unlocks.push('Trophy Earned: OST Legends Championship');
+                unlocks.push('Trophy Earned: FIFA LEGENDS Championship');
               }
               if (!nextKits.includes('royal-crest')) {
                 nextKits.push('royal-crest');
@@ -396,7 +400,7 @@ export default function App() {
                 active: false,
                 round: 0,
                 wins: prev.tournamentState.wins + 1,
-                cupName: 'OST Legends Cup',
+                cupName: 'FIFA LEGENDS Cup',
               };
             } else {
               nextTourney = {
@@ -763,27 +767,101 @@ export default function App() {
     h2hSession && (!h2hGate || h2hGate.roundId === 0 || h2hGate.mode === 'none')
   );
 
-  return (
-    <div className="min-h-screen bg-[#0d1530] text-slate-50 flex flex-col">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="border-b border-indigo-700/70 bg-[#0a1128]/95 backdrop-blur-sm sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text element wordmark */}
-          <button
-            type="button"
-            onClick={() => {
-              cleanupH2HSession(true);
-              setActiveMatch(null);
-              setShootoutConfig(null);
-              setActiveTab('play');
-            }}
-            className="font-menu text-xl font-black tracking-tight text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0 transition-colors"
-          >
-            OST Legends
-          </button>
+  const fullscreenMatchActive = Boolean(isFullscreen && activeMatch);
 
-          {/* Zone 2: Clean single-line nav links */}
-          <nav className="font-menu hidden md:flex items-center gap-6 text-sm font-bold">
+  return (
+    <div
+      className={`min-h-screen bg-[#0d1530] text-slate-50 flex flex-col ${
+        isFullscreen ? 'fixed inset-0 z-40 h-dvh overflow-y-auto' : ''
+      }`}
+    >
+      {/* Strict 3-Zone Top Bar (hidden during fullscreen match for maximum pitch view) */}
+      {!fullscreenMatchActive && (
+        <header className="border-b border-indigo-700/70 bg-[#0a1128]/95 backdrop-blur-sm sticky top-0 z-30">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
+            {/* Zone 1: Single text element wordmark */}
+            <button
+              type="button"
+              onClick={() => {
+                cleanupH2HSession(true);
+                setActiveMatch(null);
+                setShootoutConfig(null);
+                setActiveTab('play');
+              }}
+              className="font-menu text-xl font-black tracking-tight text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0 transition-colors"
+            >
+              FIFA LEGENDS
+            </button>
+
+            {/* Zone 2: Clean single-line nav links */}
+            <nav className="font-menu hidden md:flex items-center gap-6 text-sm font-bold">
+              {(
+                [
+                  ['play', 'Play'],
+                  ['career', 'Career'],
+                  ['league', 'Cups & League'],
+                  ['drill', 'OST Review'],
+                  ['leaderboard', 'Leaderboard'],
+                ] as [NavTab, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    cleanupH2HSession(true);
+                    setActiveMatch(null);
+                    setShootoutConfig(null);
+                    setActiveTab(id);
+                  }}
+                  className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 ${
+                    activeTab === id
+                      ? 'text-amber-300 border-b-2 border-amber-400 font-bold'
+                      : 'text-indigo-200 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            {/* Zone 3: Fullscreen & Account */}
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Mode (Chrome & Mobile)'}
+                aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                className="font-menu inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-indigo-800/45 hover:bg-indigo-700/70 border border-indigo-500/50 text-xs font-bold text-cyan-200 whitespace-nowrap shrink-0 transition-colors"
+              >
+                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
+              </button>
+              {authUid ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="font-menu inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-xs font-bold text-white whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <span className="max-w-[100px] sm:max-w-[120px] truncate">{profile.displayName}</span>
+                  <LogOut className="w-3.5 h-3.5 text-indigo-300" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={!authReady}
+                  className="font-menu inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-indigo-950 text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sign in with Google</span>
+                  <span className="sm:hidden">Sign in</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Mobile Nav Row */}
+          <div className="font-menu md:hidden flex items-center gap-4 px-4 pb-2.5 overflow-x-auto text-xs font-bold border-t border-indigo-800/80 pt-2">
             {(
               [
                 ['play', 'Play'],
@@ -802,74 +880,25 @@ export default function App() {
                   setShootoutConfig(null);
                   setActiveTab(id);
                 }}
-                className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 ${
-                  activeTab === id
-                    ? 'text-amber-300 border-b-2 border-amber-400 font-bold'
-                    : 'text-indigo-200 hover:text-white'
+                className={`whitespace-nowrap shrink-0 ${
+                  activeTab === id ? 'text-amber-300 font-bold' : 'text-indigo-200'
                 }`}
               >
                 {label}
               </button>
             ))}
-          </nav>
-
-          {/* Zone 3: 1 primary action */}
-          <div className="flex items-center gap-3 shrink-0">
-            {authUid ? (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="font-menu inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-xs font-bold text-white whitespace-nowrap shrink-0 transition-colors"
-              >
-                <span className="max-w-[120px] truncate">{profile.displayName}</span>
-                <LogOut className="w-3.5 h-3.5 text-indigo-300" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={!authReady}
-                className="font-menu inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-indigo-950 text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Sign in with Google
-              </button>
-            )}
           </div>
-        </div>
-
-        {/* Mobile Nav Row */}
-        <div className="font-menu md:hidden flex items-center gap-4 px-4 pb-2.5 overflow-x-auto text-xs font-bold border-t border-indigo-800/80 pt-2">
-          {(
-            [
-              ['play', 'Play'],
-              ['career', 'Career'],
-              ['league', 'Cups & League'],
-              ['drill', 'OST Review'],
-              ['leaderboard', 'Leaderboard'],
-            ] as [NavTab, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                cleanupH2HSession(true);
-                setActiveMatch(null);
-                setShootoutConfig(null);
-                setActiveTab(id);
-              }}
-              className={`whitespace-nowrap shrink-0 ${
-                activeTab === id ? 'text-amber-300 font-bold' : 'text-indigo-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main
+        className={
+          fullscreenMatchActive
+            ? 'flex-1 w-full max-w-none h-dvh px-2 sm:px-4 py-1.5 sm:py-2 flex flex-col justify-center overflow-hidden'
+            : 'flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8'
+        }
+      >
         {authError && (
           <div className="mb-5 rounded-xl bg-amber-950/50 border border-amber-700/60 px-4 py-2.5 text-xs text-amber-200 flex items-center justify-between">
             <span>{authError}</span>
@@ -894,6 +923,8 @@ export default function App() {
             remoteP2InputRef={remoteP2InputRef}
             remoteSnapshotRef={remoteSnapshotRef}
             h2hOpponentDisconnected={h2hOpponentDisconnected}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={toggleFullscreen}
             onTriggerOstPowerPlay={() => {
               if (h2hSession) {
                 if (h2hSession.role === 'host') {
@@ -1394,13 +1425,13 @@ export default function App() {
             {/* TAB 3: CUPS & WEEKLY LEAGUE */}
             {activeTab === 'league' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* OST Legends Knockout Cup */}
+                {/* FIFA LEGENDS Knockout Cup */}
                 <div className="lg:col-span-5 bg-[#14204a] border border-indigo-700/80 rounded-2xl p-6 space-y-5 shadow-xl">
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="font-menu text-xs font-bold text-amber-300">8-Team Knockout Bracket</div>
                       <h2 className="font-menu text-2xl font-extrabold text-white">
-                        OST Legends Cup
+                        FIFA LEGENDS Cup
                       </h2>
                     </div>
                     <Trophy className="w-7 h-7 text-amber-300" />
