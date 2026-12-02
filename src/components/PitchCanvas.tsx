@@ -414,7 +414,9 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         if (h2hRole === 'host' && activeRtc?.isOpen()) {
           const phaseChanged = engine.stats.phase !== lastHostPhase;
           const ownerChanged = engine.ball.ownerId !== lastHostOwner;
-          if (netSyncTimer >= minSyncGap || phaseChanged || ownerChanged) {
+          const hostGap =
+            pausedRef.current && activeRtc.isRelayMode() && snapshotSeq > 0 ? 1.0 : minSyncGap;
+          if (netSyncTimer >= hostGap || phaseChanged || ownerChanged) {
             netSyncTimer = 0;
             lastHostPhase = engine.stats.phase;
             lastHostOwner = engine.ball.ownerId;
