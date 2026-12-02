@@ -46,7 +46,7 @@ import {
   respondH2HGate,
   subscribeH2HRoom,
 } from './firebase/h2hRooms';
-import { WebRTCH2HClient } from './multiplayer/webrtcClient';
+import { FirestoreRelayClient, H2HLinkClient } from './multiplayer/webrtcClient';
 import {
   CompetitionMode,
   H2HGateState,
@@ -134,7 +134,7 @@ export default function App() {
     hostName: string;
     guestName: string;
     topicId: TopicId;
-    rtcClient: WebRTCH2HClient;
+    rtcClient: H2HLinkClient;
   } | null>(null);
   const [h2hGate, setH2hGate] = useState<H2HGateState | null>(null);
   const [h2hOpponentDisconnected, setH2hOpponentDisconnected] = useState(false);
@@ -590,7 +590,7 @@ export default function App() {
     }: {
       role: H2HRole;
       room: H2HRoomDoc;
-      rtcClient: WebRTCH2HClient;
+      rtcClient: H2HLinkClient;
     }) => {
       setShowH2HLobby(false);
       setMatchOstStats({ correct: 0, incorrect: 0 });
@@ -657,79 +657,101 @@ export default function App() {
       setActiveMatch(cfg);
       activeMatchRef.current = cfg;
 
-      rtcClient.setCallbacks({
-        onMessage: (msg) => {
-          if (msg.type === 'input' && role === 'host') {
-            const prev = remoteP2InputRef.current;
-            const isNewest = msg.seq === undefined || msg.seq >= lastGuestInputSeqRef.current;
-            if (msg.seq !== undefined && msg.seq > lastGuestInputSeqRef.current) {
-              lastGuestInputSeqRef.current = msg.seq;
+      const attachLinkCallbacks = (client: H2HLinkClient) => {
+        client.setCallbacks({
+          onMessage: (msg) => {
+            if (msg.type === 'input' && role === 'host') {
+              const prev = remoteP2InputRef.current;
+              const isNewest = msg.seq === undefined || msg.seq >= lastGuestInputSeqRef.current;
+              if (msg.seq !== undefined && msg.seq > lastGuestInputSeqRef.current) {
+                lastGuestInputSeqRef.current = msg.seq;
+              }
+              remoteP2InputRef.current = {
+                moveX: isNewest ? msg.input.moveX : prev.moveX,
+                moveY: isNewest ? msg.input.moveY : prev.moveY,
+                sprint: isNewest ? msg.input.sprint : prev.sprint,
+                shootHeld: isNewest ? msg.input.shootHeld : prev.shootHeld,
+                passPressed: prev.passPressed || msg.input.passPressed,
+                throughPressed: prev.throughPressed || msg.input.throughPressed,
+                shootReleased: prev.shootReleased || msg.input.shootReleased,
+                switchPressed: prev.switchPressed || msg.input.switchPressed,
+                tacklePressed: prev.tacklePressed || msg.input.tacklePressed,
+                skillPressed: prev.skillPressed || msg.input.skillPressed,
+              };
+            } else if (msg.type === 'snapshot' && role === 'guest') {
+              if (msg.snapshot.seq > lastSnapshotSeqRef.current) {
+                lastSnapshotSeqRef.current = msg.snapshot.seq;
+                remoteSnapshotRef.current = msg.snapshot;
+              }
+            } else if (msg.type === 'request_powerplay' && role === 'host') {
+              if ((engineRef.current?.stats.ostPowerCharge ?? 0) >= 100) {
+                triggerH2HGateProblem('powerplay');
+              }
+            } else if (msg.type === 'fulltime' && role === 'guest') {
+              const st = msg.summary;
+              const won = st.awayGoals > st.homeGoals;
+              const draw = st.awayGoals === st.homeGoals;
+              const ost = matchOstStatsRef.current;
+              const coinsEarned =
+                (won ? 90 : draw ? 50 : 30) + st.awayGoals * 15 + ost.correct * 20;
+              const guestSummary: MatchSummary = {
+                homeGoals: st.homeGoals,
+                awayGoals: st.awayGoals,
+                homeShots: st.homeShots,
+                awayShots: st.awayShots,
+                homePossessionPct: st.homePossessionPct,
+                ostCorrect: ost.correct,
+                ostIncorrect: ost.incorrect,
+                coinsEarned,
+                won,
+                draw,
+                h2hGuestPerspective: true,
+                h2hOpponentName: room.hostName,
+              };
+              const curCfg = activeMatchRef.current;
+              if (curCfg) applyMatchCompletion(guestSummary, curCfg);
+            } else if (msg.type === 'leave') {
+              if (!matchSummaryRef.current) {
+                setH2hOpponentDisconnected(true);
+              }
             }
-            remoteP2InputRef.current = {
-              moveX: isNewest ? msg.input.moveX : prev.moveX,
-              moveY: isNewest ? msg.input.moveY : prev.moveY,
-              sprint: isNewest ? msg.input.sprint : prev.sprint,
-              shootHeld: isNewest ? msg.input.shootHeld : prev.shootHeld,
-              passPressed: prev.passPressed || msg.input.passPressed,
-              throughPressed: prev.throughPressed || msg.input.throughPressed,
-              shootReleased: prev.shootReleased || msg.input.shootReleased,
-              switchPressed: prev.switchPressed || msg.input.switchPressed,
-              tacklePressed: prev.tacklePressed || msg.input.tacklePressed,
-              skillPressed: prev.skillPressed || msg.input.skillPressed,
-            };
-          } else if (msg.type === 'snapshot' && role === 'guest') {
-            if (msg.snapshot.seq > lastSnapshotSeqRef.current) {
-              lastSnapshotSeqRef.current = msg.snapshot.seq;
-              remoteSnapshotRef.current = msg.snapshot;
-            }
-          } else if (msg.type === 'request_powerplay' && role === 'host') {
-            if ((engineRef.current?.stats.ostPowerCharge ?? 0) >= 100) {
-              triggerH2HGateProblem('powerplay');
-            }
-          } else if (msg.type === 'fulltime' && role === 'guest') {
-            const st = msg.summary;
-            const won = st.awayGoals > st.homeGoals;
-            const draw = st.awayGoals === st.homeGoals;
-            const ost = matchOstStatsRef.current;
-            const coinsEarned =
-              (won ? 90 : draw ? 50 : 30) + st.awayGoals * 15 + ost.correct * 20;
-            const guestSummary: MatchSummary = {
-              homeGoals: st.homeGoals,
-              awayGoals: st.awayGoals,
-              homeShots: st.homeShots,
-              awayShots: st.awayShots,
-              homePossessionPct: st.homePossessionPct,
-              ostCorrect: ost.correct,
-              ostIncorrect: ost.incorrect,
-              coinsEarned,
-              won,
-              draw,
-              h2hGuestPerspective: true,
-              h2hOpponentName: room.hostName,
-            };
-            const curCfg = activeMatchRef.current;
-            if (curCfg) applyMatchCompletion(guestSummary, curCfg);
-          } else if (msg.type === 'leave') {
-            if (!matchSummaryRef.current) {
+          },
+          onClose: () => {
+            if (!matchSummaryRef.current && h2hSessionRef.current?.rtcClient === client) {
               setH2hOpponentDisconnected(true);
             }
-          }
-        },
-        onClose: () => {
-          if (!matchSummaryRef.current) {
-            setH2hOpponentDisconnected(true);
-          }
-        },
-        onError: () => {
-          if (!matchSummaryRef.current) {
-            setH2hOpponentDisconnected(true);
-          }
-        },
-      });
+          },
+          onError: () => {
+            if (!matchSummaryRef.current && h2hSessionRef.current?.rtcClient === client) {
+              setH2hOpponentDisconnected(true);
+            }
+          },
+        });
+      };
+
+      attachLinkCallbacks(rtcClient);
 
       h2hUnsubRef.current?.();
       h2hUnsubRef.current = subscribeH2HRoom(room.roomCode, (updated) => {
         if (!updated) return;
+
+        let activeClient = h2hSessionRef.current?.rtcClient;
+        if (updated.status === 'relay' && activeClient && !activeClient.isRelayMode()) {
+          const oldClient = activeClient;
+          const relay = new FirestoreRelayClient(room.roomCode, role);
+          attachLinkCallbacks(relay);
+          const nextSession = { ...sessionObj, rtcClient: relay };
+          h2hSessionRef.current = nextSession;
+          setH2hSession(nextSession);
+          oldClient.close();
+          activeClient = relay;
+        }
+        activeClient?.ingestRelayRoom?.(updated);
+
+        if (updated.status === 'finished' && !matchSummaryRef.current) {
+          setH2hOpponentDisconnected(true);
+        }
+
         setH2hGate(updated.gate);
         if (updated.gate.roundId > gateCounterRef.current) {
           gateCounterRef.current = updated.gate.roundId;

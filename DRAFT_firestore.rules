@@ -167,6 +167,41 @@ service cloud.firestore {
         && g.guestAccepted is bool;
     }
 
+    function isValidHostRelay(r) {
+      return r is map
+        && r.keys().hasAll(['seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary'])
+        && r.keys().hasOnly(['seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary'])
+        && r.seq is int && r.seq >= 0 && r.seq <= 10000000
+        && r.ball is map && r.ball.keys().size() <= 10
+        && r.players is list && r.players.size() <= 12
+        && (r.players.size() == 0 || (r.players[0] is map && r.players[0].id is string && r.players[0].id.size() <= 24))
+        && r.p1Id is string && r.p1Id.size() <= 24
+        && r.p2Id is string && r.p2Id.size() <= 24
+        && r.stats is map && r.stats.keys().size() <= 20
+        && r.evSeq is int && r.evSeq >= 0 && r.evSeq <= 10000000
+        && r.evType in ['none', 'fulltime', 'leave']
+        && r.evSummary is map && r.evSummary.keys().size() <= 6;
+    }
+
+    function isValidGuestRelay(r) {
+      return r is map
+        && r.keys().hasAll(['seq', 'moveX', 'moveY', 'sprint', 'shootHeld', 'actions'])
+        && r.keys().hasOnly(['seq', 'moveX', 'moveY', 'sprint', 'shootHeld', 'actions'])
+        && r.seq is int && r.seq >= 0 && r.seq <= 10000000
+        && (r.moveX is int || r.moveX is float) && r.moveX >= -1.1 && r.moveX <= 1.1
+        && (r.moveY is int || r.moveY is float) && r.moveY >= -1.1 && r.moveY <= 1.1
+        && r.sprint is bool
+        && r.shootHeld is bool
+        && r.actions is list && r.actions.size() <= 6
+        && (r.actions.size() == 0 || (
+          r.actions[0] is map
+          && r.actions[0].keys().hasAll(['seq', 'kind'])
+          && r.actions[0].keys().hasOnly(['seq', 'kind'])
+          && r.actions[0].seq is int && r.actions[0].seq >= 0 && r.actions[0].seq <= 10000000
+          && r.actions[0].kind in ['pass', 'through', 'shootRel', 'switch', 'tackle', 'skill', 'powerplay', 'leave']
+        ));
+    }
+
     function isValidH2HRoom(data) {
       return data.keys().hasAll([
           'roomCode', 'hostUid', 'hostName', 'hostKitId', 'hostUpgrades',
@@ -178,7 +213,7 @@ service cloud.firestore {
           'roomCode', 'hostUid', 'hostName', 'hostKitId', 'hostUpgrades',
           'guestUid', 'guestName', 'guestKitId', 'topicId', 'halfDurationSec',
           'status', 'offerSdp', 'answerSdp', 'hostIce', 'guestIce', 'gate',
-          'createdAt', 'updatedAt'
+          'hostRelay', 'guestRelay', 'createdAt', 'updatedAt'
         ])
         && isValidRoomCode(data.roomCode)
         && isValidId(data.hostUid)
@@ -194,12 +229,14 @@ service cloud.firestore {
           'simplifying-expressions', 'equations-inequalities'
         ]
         && data.halfDurationSec in [45, 60, 90]
-        && data.status in ['waiting', 'ready', 'finished']
+        && data.status in ['waiting', 'ready', 'relay', 'finished']
         && data.offerSdp is string && data.offerSdp.size() >= 10 && data.offerSdp.size() <= 20000
         && data.answerSdp is string && data.answerSdp.size() <= 20000
         && isValidIceList(data.hostIce)
         && isValidIceList(data.guestIce)
         && isValidH2HGate(data.gate)
+        && (!('hostRelay' in data) || isValidHostRelay(data.hostRelay))
+        && (!('guestRelay' in data) || isValidGuestRelay(data.guestRelay))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -271,6 +308,8 @@ service cloud.firestore {
         && incoming().guestKitId == ''
         && incoming().status == 'waiting'
         && incoming().answerSdp == ''
+        && !('hostRelay' in incoming())
+        && !('guestRelay' in incoming())
         && incoming().gate.roundId == 0
         && incoming().gate.mode == 'none'
         && incoming().createdAt == request.time
@@ -308,6 +347,26 @@ service cloud.firestore {
             request.auth.uid == existing().guestUid
             && existing().guestUid != ''
             && incoming().diff(existing()).affectedKeys().hasOnly(['guestIce', 'updatedAt'])
+          )
+          // Action: EnableRelay (automatic fallback when school firewall blocks direct WebRTC P2P)
+          || (
+            (request.auth.uid == existing().hostUid || (request.auth.uid == existing().guestUid && existing().guestUid != ''))
+            && existing().status == 'ready'
+            && incoming().status == 'relay'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Action: HostRelay (Host writes authoritative match state over Cloud Relay)
+          || (
+            request.auth.uid == existing().hostUid
+            && existing().status == 'relay'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostRelay', 'updatedAt'])
+          )
+          // Action: GuestRelay (Guest writes input & discrete actions over Cloud Relay)
+          || (
+            request.auth.uid == existing().guestUid
+            && existing().guestUid != ''
+            && existing().status == 'relay'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestRelay', 'updatedAt'])
           )
           // Action: HostGatePush (starts a new synchronized OST problem round)
           || (

@@ -18,7 +18,7 @@ import {
   WORLD_H,
   WORLD_W,
 } from '../engine/footballEngine';
-import { WebRTCH2HClient } from '../multiplayer/webrtcClient';
+import { H2HLinkClient } from '../multiplayer/webrtcClient';
 import { H2HRole, H2HSnapshot, KitDef, MatchConfig, MatchSummary, SquadUpgrades, TeamDef } from '../types/game';
 
 interface PitchCanvasProps {
@@ -34,7 +34,7 @@ interface PitchCanvasProps {
   engineRefOut?: React.MutableRefObject<FootballEngine | null>;
   ostSessionStats: { correct: number; incorrect: number };
   h2hRole?: H2HRole;
-  rtcClient?: WebRTCH2HClient | null;
+  rtcClient?: H2HLinkClient | null;
   remoteP2InputRef?: React.MutableRefObject<InputState>;
   remoteSnapshotRef?: React.MutableRefObject<H2HSnapshot | null>;
   h2hOpponentDisconnected?: boolean;
@@ -89,6 +89,8 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
   const [keyPreset, setKeyPreset] = useState<'wasd' | 'arrows'>('wasd');
   const keyPresetRef = useRef<'wasd' | 'arrows'>('wasd');
   keyPresetRef.current = keyPreset;
+  const rtcClientRef = useRef<H2HLinkClient | null | undefined>(rtcClient);
+  rtcClientRef.current = rtcClient;
   const [showControlsGuide, setShowControlsGuide] = useState(false);
 
   // Touch & Keyboard refs
@@ -340,6 +342,9 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       lastTime = now;
       netSyncTimer += dt;
 
+      const activeRtc = rtcClientRef.current;
+      const minSyncGap = activeRtc?.isRelayMode() ? 0.085 : 0.022;
+
       if (h2hRole === 'guest') {
         let latestP1: InputState = {
           moveX: 0,
@@ -369,21 +374,21 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             p1.sprint !== lastSentSprint ||
             p1.shootHeld !== lastSentShootHeld;
 
-          if (rtcClient?.isOpen()) {
+          if (activeRtc?.isOpen()) {
             if (hasDiscreteEvent) {
               netSyncTimer = 0;
               lastSentMoveX = p1.moveX;
               lastSentMoveY = p1.moveY;
               lastSentSprint = p1.sprint;
               lastSentShootHeld = p1.shootHeld;
-              rtcClient.send({ type: 'input', input: p1, seq: ++inputSeq });
-            } else if (continuousChanged || netSyncTimer >= 0.022) {
+              activeRtc.send({ type: 'input', input: p1, seq: ++inputSeq });
+            } else if ((continuousChanged && netSyncTimer >= 0.016) || netSyncTimer >= minSyncGap) {
               netSyncTimer = 0;
               lastSentMoveX = p1.moveX;
               lastSentMoveY = p1.moveY;
               lastSentSprint = p1.sprint;
               lastSentShootHeld = p1.shootHeld;
-              rtcClient.sendFast({ type: 'input', input: p1, seq: ++inputSeq });
+              activeRtc.sendFast({ type: 'input', input: p1, seq: ++inputSeq });
             }
           }
         }
@@ -406,18 +411,18 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           engine.update(dt, p1, effectiveP2);
         }
 
-        if (h2hRole === 'host' && rtcClient?.isOpen()) {
+        if (h2hRole === 'host' && activeRtc?.isOpen()) {
           const phaseChanged = engine.stats.phase !== lastHostPhase;
           const ownerChanged = engine.ball.ownerId !== lastHostOwner;
-          if (netSyncTimer >= 0.022 || phaseChanged || ownerChanged) {
+          if (netSyncTimer >= minSyncGap || phaseChanged || ownerChanged) {
             netSyncTimer = 0;
             lastHostPhase = engine.stats.phase;
             lastHostOwner = engine.ball.ownerId;
             const snap = engine.exportSnapshot(++snapshotSeq);
             if (phaseChanged && (engine.stats.phase === 'goal' || engine.stats.phase === 'halftime')) {
-              rtcClient.send({ type: 'snapshot', snapshot: snap });
+              activeRtc.send({ type: 'snapshot', snapshot: snap });
             } else {
-              rtcClient.sendFast({ type: 'snapshot', snapshot: snap });
+              activeRtc.sendFast({ type: 'snapshot', snapshot: snap });
             }
           }
         }
@@ -459,7 +464,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       window.removeEventListener('gamepadconnected', handleGamepad);
       window.removeEventListener('gamepaddisconnected', handleGamepad);
     };
-  }, [config, homeKit, upgrades, initialBoostSec, onHalftime, onFulltime, onTriggerOstPowerPlay, engineRefOut, manualPause, h2hRole, rtcClient, remoteP2InputRef, remoteSnapshotRef]);
+  }, [config, homeKit, upgrades, initialBoostSec, onHalftime, onFulltime, onTriggerOstPowerPlay, engineRefOut, manualPause, h2hRole, remoteP2InputRef, remoteSnapshotRef]);
 
   const remainingSec = Math.max(0, Math.ceil(config.halfDurationSec - hud.clockSec));
   const mins = Math.floor(remainingSec / 60);

@@ -259,6 +259,62 @@ export interface H2HGateState {
   guestAccepted: boolean;
 }
 
+export interface H2HGuestRelayAction {
+  seq: number;
+  kind: 'pass' | 'through' | 'shootRel' | 'switch' | 'tackle' | 'skill' | 'powerplay' | 'leave';
+}
+
+export interface H2HGuestRelayPacket {
+  seq: number;
+  moveX: number;
+  moveY: number;
+  sprint: boolean;
+  shootHeld: boolean;
+  actions: H2HGuestRelayAction[];
+}
+
+export interface H2HRelayPlayerState {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  fx: number;
+  fy: number;
+  st: number;
+  tt: number;
+  su: number;
+  kc: number;
+  sk: number;
+}
+
+export interface H2HHostRelayPacket {
+  seq: number;
+  ball: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    ownerId: string | null;
+    lastTouchTeam: 'home' | 'away' | null;
+  };
+  players: H2HRelayPlayerState[];
+  p1Id: string;
+  p2Id: string;
+  stats: H2HSnapshot['stats'];
+  evSeq: number;
+  evType: 'none' | 'fulltime' | 'leave';
+  evSummary: {
+    homeGoals: number;
+    awayGoals: number;
+    homeShots: number;
+    awayShots: number;
+    homePossessionPct: number;
+  };
+}
+
 export interface H2HRoomDoc {
   roomCode: string;
   hostUid: string;
@@ -270,12 +326,14 @@ export interface H2HRoomDoc {
   guestKitId: string;
   topicId: TopicId;
   halfDurationSec: number;
-  status: 'waiting' | 'ready' | 'finished';
+  status: 'waiting' | 'ready' | 'relay' | 'finished';
   offerSdp: string;
   answerSdp: string;
   hostIce: string[];
   guestIce: string[];
   gate: H2HGateState;
+  hostRelay?: H2HHostRelayPacket;
+  guestRelay?: H2HGuestRelayPacket;
 }
 
 export interface H2HSnapshot {

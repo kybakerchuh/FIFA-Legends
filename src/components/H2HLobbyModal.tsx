@@ -13,6 +13,7 @@ import {
 import { OST_TOPICS } from '../data/ostQuestions';
 import {
   createH2HRoom,
+  enableH2HRelay,
   finishH2HRoom,
   generateRoomCode,
   getH2HRoom,
@@ -22,7 +23,11 @@ import {
   pushH2HIceCandidates,
   subscribeH2HRoom,
 } from '../firebase/h2hRooms';
-import { WebRTCH2HClient } from '../multiplayer/webrtcClient';
+import {
+  FirestoreRelayClient,
+  H2HLinkClient,
+  WebRTCH2HClient,
+} from '../multiplayer/webrtcClient';
 import { H2HRole, H2HRoomDoc, SquadUpgrades, TopicId } from '../types/game';
 
 interface H2HLobbyModalProps {
@@ -37,7 +42,7 @@ interface H2HLobbyModalProps {
   onConnected: (session: {
     role: H2HRole;
     room: H2HRoomDoc;
-    rtcClient: WebRTCH2HClient;
+    rtcClient: H2HLinkClient;
   }) => void;
 }
 
@@ -66,6 +71,8 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
   const unsubRef = useRef<(() => void) | null>(null);
   const connectTimerRef = useRef<number | null>(null);
   const handedOffRef = useRef(false);
+  const activatingRelayRef = useRef(false);
+  const canPushIceRef = useRef(false);
   const latestRoomRef = useRef<H2HRoomDoc | null>(null);
   const answerAppliedRef = useRef(false);
 
@@ -78,6 +85,8 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
       unsubRef.current();
       unsubRef.current = null;
     }
+    canPushIceRef.current = false;
+    activatingRelayRef.current = false;
     if (!handedOffRef.current) {
       rtcRef.current?.close();
       rtcRef.current = null;
@@ -97,40 +106,83 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
     };
   }, []);
 
-  const startConnectionTimeout = (roleLabel: string) => {
+  const activateRelayFallback = async (
+    code: string,
+    role: H2HRole,
+    alreadyEnabled = false
+  ) => {
+    if (handedOffRef.current || activatingRelayRef.current) return;
+    activatingRelayRef.current = true;
+    if (connectTimerRef.current !== null) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+    unsubRef.current?.();
+    unsubRef.current = null;
+    rtcRef.current?.close();
+    rtcRef.current = null;
+
+    setStatusMsg('Switching to Cloud Relay for school Wi-Fi compatibility...');
+    if (!alreadyEnabled) {
+      await enableH2HRelay(code);
+    }
+
+    const latest = latestRoomRef.current;
+    if (!latest) {
+      activatingRelayRef.current = false;
+      setStage('error');
+      setStatusMsg('Lost room state while connecting. Please retry.');
+      return;
+    }
+
+    handedOffRef.current = true;
+    const relay = new FirestoreRelayClient(code, role);
+    onConnected({
+      role,
+      room: { ...latest, status: 'relay' },
+      rtcClient: relay,
+    });
+  };
+
+  const startRelayFallbackTimer = (role: H2HRole, code: string, delayMs: number) => {
     if (connectTimerRef.current !== null) clearTimeout(connectTimerRef.current);
     connectTimerRef.current = window.setTimeout(() => {
       if (handedOffRef.current) return;
-      setStage('error');
-      setStatusMsg(
-        `Timed out waiting for direct ${roleLabel} P2P link. School Wi-Fi firewalls sometimes block peer-to-peer WebRTC — try retrying, switching networks, or playing Same-Device 2P Versus.`
-      );
-      rtcRef.current?.close();
-    }, 15000);
+      void activateRelayFallback(code, role, false);
+    }, delayMs);
   };
 
   const handleCreateRoom = async () => {
     if (!authUid) return;
     cleanupPending(true);
     answerAppliedRef.current = false;
+    canPushIceRef.current = false;
+    activatingRelayRef.current = false;
     setStage('creating');
-    setStatusMsg('Creating room & WebRTC handshake...');
+    setStatusMsg('Creating room & preparing connection...');
 
     const code = generateRoomCode();
     const rtc = new WebRTCH2HClient({
       onLocalIceBatch: (cands) => {
-        pushH2HIceCandidates(code, 'host', cands);
+        if (canPushIceRef.current) {
+          pushH2HIceCandidates(code, 'host', cands);
+        }
+      },
+      onP2PFailed: () => {
+        if (answerAppliedRef.current && !handedOffRef.current) {
+          void activateRelayFallback(code, 'host', false);
+        }
       },
       onError: (msg) => {
-        if (!handedOffRef.current) {
+        if (!handedOffRef.current && !activatingRelayRef.current) {
           setStage('error');
           setStatusMsg(msg);
         }
       },
       onOpen: () => {
-        if (handedOffRef.current) return;
+        if (handedOffRef.current || activatingRelayRef.current) return;
         const latest = latestRoomRef.current;
-        if (!latest) return;
+        if (!latest || latest.status === 'relay') return;
         handedOffRef.current = true;
         if (connectTimerRef.current !== null) {
           clearTimeout(connectTimerRef.current);
@@ -144,7 +196,7 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
     rtcRef.current = rtc;
 
     try {
-      const offerSdp = await rtc.createHostOffer();
+      const { offerSdp, initialIce } = await rtc.createHostOffer();
       const created = await createH2HRoom({
         roomCode: code,
         hostName: playerName,
@@ -153,7 +205,14 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
         topicId: selectedTopic,
         halfDurationSec,
         offerSdp,
+        hostIce: initialIce,
       });
+      canPushIceRef.current = true;
+      const latestIce = rtc.getLocalIceCandidates();
+      if (latestIce.length > initialIce.length) {
+        void pushH2HIceCandidates(code, 'host', latestIce);
+      }
+
       latestRoomRef.current = created;
       setRoomDoc(created);
       setRoomCode(code);
@@ -167,16 +226,20 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
           latestRoomRef.current = updated;
           setRoomDoc(updated);
 
+          if (updated.status === 'relay') {
+            void activateRelayFallback(code, 'host', true);
+            return;
+          }
+
           if (updated.status === 'ready' && updated.answerSdp && !answerAppliedRef.current) {
             answerAppliedRef.current = true;
             setStage('connecting');
             setStatusMsg(`${updated.guestName || 'Opponent'} joined! Connecting live pitch...`);
-            startConnectionTimeout('host');
+            startRelayFallbackTimer('host', code, 4500);
             try {
               await rtc.applyGuestAnswer(updated.answerSdp);
             } catch {
-              setStage('error');
-              setStatusMsg('Failed to apply opponent connection handshake.');
+              void activateRelayFallback(code, 'host', false);
             }
           }
 
@@ -212,6 +275,8 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
     }
 
     cleanupPending(false);
+    canPushIceRef.current = false;
+    activatingRelayRef.current = false;
     setStage('joining');
     setStatusMsg(`Looking up room ${code}...`);
 
@@ -239,18 +304,25 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
 
       const rtc = new WebRTCH2HClient({
         onLocalIceBatch: (cands) => {
-          pushH2HIceCandidates(code, 'guest', cands);
+          if (canPushIceRef.current) {
+            pushH2HIceCandidates(code, 'guest', cands);
+          }
+        },
+        onP2PFailed: () => {
+          if (!handedOffRef.current) {
+            void activateRelayFallback(code, 'guest', false);
+          }
         },
         onError: (msg) => {
-          if (!handedOffRef.current) {
+          if (!handedOffRef.current && !activatingRelayRef.current) {
             setStage('error');
             setStatusMsg(msg);
           }
         },
         onOpen: () => {
-          if (handedOffRef.current) return;
+          if (handedOffRef.current || activatingRelayRef.current) return;
           const latest = latestRoomRef.current;
-          if (!latest) return;
+          if (!latest || latest.status === 'relay') return;
           handedOffRef.current = true;
           if (connectTimerRef.current !== null) {
             clearTimeout(connectTimerRef.current);
@@ -276,9 +348,15 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
         guestIce: initialIce,
       });
 
+      canPushIceRef.current = true;
+      const latestIce = rtc.getLocalIceCandidates();
+      if (latestIce.length > initialIce.length) {
+        void pushH2HIceCandidates(code, 'guest', latestIce);
+      }
+
       setStage('connecting');
-      setStatusMsg(`Connected to ${existing.hostName}'s room! Establishing live pitch link...`);
-      startConnectionTimeout('guest');
+      setStatusMsg(`Connected to ${existing.hostName}'s room! Joining live pitch...`);
+      startRelayFallbackTimer('guest', code, 6500);
 
       unsubRef.current = subscribeH2HRoom(
         code,
@@ -286,6 +364,10 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
           if (!updated || handedOffRef.current) return;
           latestRoomRef.current = updated;
           setRoomDoc(updated);
+          if (updated.status === 'relay') {
+            void activateRelayFallback(code, 'guest', true);
+            return;
+          }
           if (updated.hostIce && updated.hostIce.length > 0) {
             await rtc.addRemoteIceCandidates(updated.hostIce);
           }

@@ -1,5 +1,12 @@
 import { InputState } from '../engine/footballEngine';
-import { H2HSnapshot } from '../types/game';
+import { pushGuestRelayPacket, pushHostRelayPacket } from '../firebase/h2hRooms';
+import {
+  H2HGuestRelayAction,
+  H2HHostRelayPacket,
+  H2HRole,
+  H2HRoomDoc,
+  H2HSnapshot,
+} from '../types/game';
 
 export type H2HDataMessage =
   | { type: 'input'; input: InputState; seq?: number }
@@ -21,19 +28,34 @@ export interface WebRTCH2HCallbacks {
   onOpen?: () => void;
   onClose?: () => void;
   onError?: (msg: string) => void;
+  onP2PFailed?: () => void;
   onMessage?: (msg: H2HDataMessage) => void;
   onLocalIceBatch?: (candidates: string[]) => void;
 }
 
+export interface H2HLinkClient {
+  setCallbacks: (next: WebRTCH2HCallbacks) => void;
+  isOpen: () => boolean;
+  isRelayMode: () => boolean;
+  send: (msg: H2HDataMessage) => void;
+  sendFast: (msg: H2HDataMessage) => void;
+  ingestRelayRoom?: (room: H2HRoomDoc) => void;
+  close: () => void;
+}
+
 const RTC_CONFIG: RTCConfiguration = {
+  bundlePolicy: 'max-bundle',
+  iceCandidatePoolSize: 4,
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
   ],
 };
 
-export class WebRTCH2HClient {
+export class WebRTCH2HClient implements H2HLinkClient {
   private pc: RTCPeerConnection;
   private dc: RTCDataChannel | null = null;
   private fastDc: RTCDataChannel | null = null;
@@ -43,6 +65,9 @@ export class WebRTCH2HClient {
   private queuedRemoteIce: RTCIceCandidateInit[] = [];
   private remoteDescSet = false;
   private iceFlushTimer: number | null = null;
+  private iceGatherResolvers: (() => void)[] = [];
+  private opened = false;
+  private failedNotified = false;
   private closed = false;
 
   constructor(callbacks: WebRTCH2HCallbacks = {}) {
@@ -56,6 +81,14 @@ export class WebRTCH2HClient {
           this.localIceList.push(serialized);
           this.scheduleIceFlush();
         }
+      } else if (!e.candidate) {
+        this.resolveIceGatherWaiters();
+      }
+    };
+
+    this.pc.onicegatheringstatechange = () => {
+      if (this.pc.iceGatheringState === 'complete') {
+        this.resolveIceGatherWaiters();
       }
     };
 
@@ -63,10 +96,17 @@ export class WebRTCH2HClient {
       if (this.closed) return;
       const state = this.pc.iceConnectionState;
       if (state === 'failed') {
-        this.callbacks.onError?.(
-          'Direct peer-to-peer connection failed. Your school or network Wi-Fi may block WebRTC P2P traffic.'
-        );
-      } else if (state === 'closed') {
+        if (!this.opened) {
+          if (!this.failedNotified) {
+            this.failedNotified = true;
+            this.callbacks.onP2PFailed?.();
+          }
+        } else {
+          this.callbacks.onError?.(
+            'Peer-to-peer connection lost during the match.'
+          );
+        }
+      } else if (state === 'closed' && this.opened) {
         this.callbacks.onClose?.();
       }
     };
@@ -75,10 +115,15 @@ export class WebRTCH2HClient {
       if (this.closed) return;
       const state = this.pc.connectionState;
       if (state === 'failed') {
-        this.callbacks.onError?.(
-          'Peer-to-peer connection failed. Try another Wi-Fi network or use same-device 2P Versus.'
-        );
-      } else if (state === 'disconnected' || state === 'closed') {
+        if (!this.opened) {
+          if (!this.failedNotified) {
+            this.failedNotified = true;
+            this.callbacks.onP2PFailed?.();
+          }
+        } else {
+          this.callbacks.onError?.('Peer-to-peer connection lost.');
+        }
+      } else if ((state === 'disconnected' || state === 'closed') && this.opened) {
         if (!this.dc || this.dc.readyState !== 'open') {
           this.callbacks.onClose?.();
         }
@@ -94,26 +139,61 @@ export class WebRTCH2HClient {
     return !this.closed && this.dc?.readyState === 'open';
   }
 
+  public isRelayMode(): boolean {
+    return false;
+  }
+
+  public getLocalIceCandidates(): string[] {
+    return [...this.localIceList];
+  }
+
+  private resolveIceGatherWaiters() {
+    while (this.iceGatherResolvers.length > 0) {
+      const resolve = this.iceGatherResolvers.shift();
+      resolve?.();
+    }
+  }
+
+  private waitForInitialIce(timeoutMs = 700): Promise<void> {
+    if (this.pc.iceGatheringState === 'complete') {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      this.iceGatherResolvers.push(finish);
+    });
+  }
+
   private scheduleIceFlush() {
     if (this.iceFlushTimer !== null) return;
     this.iceFlushTimer = window.setTimeout(() => {
       this.iceFlushTimer = null;
-      if (!this.closed) {
+      if (!this.closed && this.localIceList.length > 0) {
         this.callbacks.onLocalIceBatch?.([...this.localIceList]);
       }
-    }, 220);
+    }, 240);
   }
 
   private attachReliableChannel(channel: RTCDataChannel) {
     this.dc = channel;
-    channel.onopen = () => {
-      if (!this.closed) this.callbacks.onOpen?.();
+    const handleOpen = () => {
+      if (this.closed || this.opened) return;
+      this.opened = true;
+      this.callbacks.onOpen?.();
     };
+    channel.onopen = handleOpen;
     channel.onclose = () => {
-      if (!this.closed) this.callbacks.onClose?.();
+      if (!this.closed && this.opened) this.callbacks.onClose?.();
     };
     channel.onerror = () => {
-      if (!this.closed) {
+      if (!this.closed && this.opened) {
         this.callbacks.onError?.('Data channel error during Head-to-Head match.');
       }
     };
@@ -126,6 +206,9 @@ export class WebRTCH2HClient {
         // ignore malformed packet
       }
     };
+    if (channel.readyState === 'open') {
+      handleOpen();
+    }
   }
 
   private attachFastChannel(channel: RTCDataChannel) {
@@ -141,12 +224,10 @@ export class WebRTCH2HClient {
     };
   }
 
-  public async createHostOffer(): Promise<string> {
-    // Reliable ordered channel for match control & discrete button actions
+  public async createHostOffer(): Promise<{ offerSdp: string; initialIce: string[] }> {
     const reliable = this.pc.createDataChannel('ost-h2h', { ordered: true });
     this.attachReliableChannel(reliable);
 
-    // Unordered zero-retransmit channel for high-rate snapshots & movement (prevents head-of-line rubber-banding)
     const fast = this.pc.createDataChannel('ost-h2h-fast', {
       ordered: false,
       maxRetransmits: 0,
@@ -155,10 +236,17 @@ export class WebRTCH2HClient {
 
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
-    return JSON.stringify(offer);
+    await this.waitForInitialIce(700);
+
+    return {
+      offerSdp: JSON.stringify(this.pc.localDescription ?? offer),
+      initialIce: [...this.localIceList],
+    };
   }
 
-  public async acceptHostOffer(offerSdpJson: string): Promise<{ answerSdp: string; initialIce: string[] }> {
+  public async acceptHostOffer(
+    offerSdpJson: string
+  ): Promise<{ answerSdp: string; initialIce: string[] }> {
     this.pc.ondatachannel = (e) => {
       if (e.channel.label === 'ost-h2h-fast') {
         this.attachFastChannel(e.channel);
@@ -173,8 +261,10 @@ export class WebRTCH2HClient {
 
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
+    await this.waitForInitialIce(700);
+
     return {
-      answerSdp: JSON.stringify(answer),
+      answerSdp: JSON.stringify(this.pc.localDescription ?? answer),
       initialIce: [...this.localIceList],
     };
   }
@@ -230,7 +320,6 @@ export class WebRTCH2HClient {
     if (this.closed) return;
     const target = this.fastDc?.readyState === 'open' ? this.fastDc : this.dc;
     if (!target || target.readyState !== 'open') return;
-    // Skip frame if channel buffer is backed up to prevent queue-bloat rubber-banding
     if (target.bufferedAmount > 8192) return;
     try {
       target.send(JSON.stringify(msg));
@@ -242,6 +331,7 @@ export class WebRTCH2HClient {
   public close() {
     if (this.closed) return;
     this.closed = true;
+    this.resolveIceGatherWaiters();
     if (this.iceFlushTimer !== null) {
       clearTimeout(this.iceFlushTimer);
       this.iceFlushTimer = null;
@@ -260,6 +350,352 @@ export class WebRTCH2HClient {
       this.pc.close();
     } catch {
       // ignore
+    }
+  }
+}
+
+export class FirestoreRelayClient implements H2HLinkClient {
+  private roomCode: string;
+  private role: H2HRole;
+  private callbacks: WebRTCH2HCallbacks = {};
+  private closed = false;
+
+  // Outbound throttling & single-in-flight queue
+  private inFlight = false;
+  private dirty = false;
+  private flushTimer: number | null = null;
+  private lastFlushMs = 0;
+
+  // Host outbound state
+  private latestSnap: H2HSnapshot | null = null;
+  private hostEvSeq = 0;
+  private hostEvType: 'none' | 'fulltime' | 'leave' = 'none';
+  private hostEvSummary = {
+    homeGoals: 0,
+    awayGoals: 0,
+    homeShots: 0,
+    awayShots: 0,
+    homePossessionPct: 0,
+  };
+
+  // Guest outbound state
+  private guestSeq = 0;
+  private guestActSeq = 0;
+  private guestMove = { moveX: 0, moveY: 0, sprint: false, shootHeld: false };
+  private guestActions: H2HGuestRelayAction[] = [];
+
+  // Inbound deduplication cursors
+  private lastInboundHostSeq = 0;
+  private lastInboundHostEvSeq = 0;
+  private lastInboundGuestSeq = 0;
+  private lastInboundGuestActSeq = 0;
+
+  constructor(roomCode: string, role: H2HRole, callbacks: WebRTCH2HCallbacks = {}) {
+    this.roomCode = roomCode;
+    this.role = role;
+    this.callbacks = callbacks;
+  }
+
+  public setCallbacks(next: WebRTCH2HCallbacks) {
+    this.callbacks = next;
+  }
+
+  public isOpen(): boolean {
+    return !this.closed;
+  }
+
+  public isRelayMode(): boolean {
+    return true;
+  }
+
+  public send(msg: H2HDataMessage) {
+    this.enqueueMessage(msg, true);
+  }
+
+  public sendFast(msg: H2HDataMessage) {
+    this.enqueueMessage(msg, false);
+  }
+
+  private enqueueMessage(msg: H2HDataMessage, immediate: boolean) {
+    if (this.closed) return;
+
+    if (this.role === 'host') {
+      if (msg.type === 'snapshot') {
+        this.latestSnap = msg.snapshot;
+      } else if (msg.type === 'fulltime') {
+        this.hostEvSeq += 1;
+        this.hostEvType = 'fulltime';
+        this.hostEvSummary = {
+          homeGoals: Math.max(0, Math.round(msg.summary.homeGoals)),
+          awayGoals: Math.max(0, Math.round(msg.summary.awayGoals)),
+          homeShots: Math.max(0, Math.round(msg.summary.homeShots)),
+          awayShots: Math.max(0, Math.round(msg.summary.awayShots)),
+          homePossessionPct: Math.max(0, Math.min(100, Math.round(msg.summary.homePossessionPct))),
+        };
+      } else if (msg.type === 'leave') {
+        this.hostEvSeq += 1;
+        this.hostEvType = 'leave';
+      }
+      this.scheduleFlush(immediate);
+      return;
+    }
+
+    // Guest outbound
+    if (msg.type === 'input') {
+      this.guestSeq = Math.max(this.guestSeq + 1, Math.round(msg.seq ?? 0));
+      this.guestMove = {
+        moveX: Math.max(-1, Math.min(1, Math.round(msg.input.moveX * 100) / 100)),
+        moveY: Math.max(-1, Math.min(1, Math.round(msg.input.moveY * 100) / 100)),
+        sprint: Boolean(msg.input.sprint),
+        shootHeld: Boolean(msg.input.shootHeld),
+      };
+      const pushAct = (kind: H2HGuestRelayAction['kind']) => {
+        this.guestActSeq += 1;
+        this.guestActions.push({ seq: this.guestActSeq, kind });
+      };
+      if (msg.input.passPressed) pushAct('pass');
+      if (msg.input.throughPressed) pushAct('through');
+      if (msg.input.shootReleased) pushAct('shootRel');
+      if (msg.input.switchPressed) pushAct('switch');
+      if (msg.input.tacklePressed) pushAct('tackle');
+      if (msg.input.skillPressed) pushAct('skill');
+      if (this.guestActions.length > 6) {
+        this.guestActions = this.guestActions.slice(-6);
+      }
+      this.scheduleFlush(immediate);
+    } else if (msg.type === 'request_powerplay') {
+      this.guestActSeq += 1;
+      this.guestActions.push({ seq: this.guestActSeq, kind: 'powerplay' });
+      if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
+      this.scheduleFlush(true);
+    } else if (msg.type === 'leave') {
+      this.guestActSeq += 1;
+      this.guestActions.push({ seq: this.guestActSeq, kind: 'leave' });
+      if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
+      this.scheduleFlush(true);
+    }
+  }
+
+  private scheduleFlush(immediate: boolean) {
+    if (this.closed) return;
+    this.dirty = true;
+    if (this.inFlight) return;
+
+    const now = performance.now();
+    const minIntervalMs = 85;
+    const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
+
+    if (waitMs === 0) {
+      if (this.flushTimer !== null) {
+        clearTimeout(this.flushTimer);
+        this.flushTimer = null;
+      }
+      void this.flushNow();
+    } else if (this.flushTimer === null) {
+      this.flushTimer = window.setTimeout(() => {
+        this.flushTimer = null;
+        void this.flushNow();
+      }, waitMs);
+    }
+  }
+
+  private async flushNow() {
+    if (this.closed || this.inFlight || !this.dirty) return;
+    this.dirty = false;
+    this.inFlight = true;
+    this.lastFlushMs = performance.now();
+
+    try {
+      if (this.role === 'host') {
+        const snap = this.latestSnap;
+        const packet: H2HHostRelayPacket = {
+          seq: snap ? Math.max(1, Math.round(snap.seq)) : 0,
+          ball: snap
+            ? { ...snap.ball }
+            : {
+                x: 600,
+                y: 360,
+                z: 0,
+                vx: 0,
+                vy: 0,
+                vz: 0,
+                ownerId: null,
+                lastTouchTeam: null,
+              },
+          players: snap
+            ? snap.players.slice(0, 12).map((row) => ({
+                id: row[0].slice(0, 24),
+                x: row[1],
+                y: row[2],
+                vx: row[3],
+                vy: row[4],
+                fx: row[5],
+                fy: row[6],
+                st: row[7],
+                tt: row[8],
+                su: row[9],
+                kc: row[10],
+                sk: row[11] ?? 0,
+              }))
+            : [],
+          p1Id: (snap?.p1Id || 'home-4').slice(0, 24),
+          p2Id: (snap?.p2Id || '').slice(0, 24),
+          stats: snap
+            ? { ...snap.stats }
+            : {
+                homeGoals: 0,
+                awayGoals: 0,
+                homeShots: 0,
+                awayShots: 0,
+                homePossessionTicks: 0,
+                awayPossessionTicks: 0,
+                clockSec: 0,
+                half: 1,
+                phase: 'kickoff',
+                goalScorerTeam: null,
+                phaseTimer: 0,
+                ostPowerCharge: 0,
+                homeBoostTimer: 0,
+                awayBoostTimer: 0,
+                shotCharge: 0,
+                p2ShotCharge: 0,
+              },
+          evSeq: this.hostEvSeq,
+          evType: this.hostEvType,
+          evSummary: { ...this.hostEvSummary },
+        };
+        await pushHostRelayPacket(this.roomCode, packet);
+      } else {
+        await pushGuestRelayPacket(this.roomCode, {
+          seq: Math.max(1, this.guestSeq),
+          moveX: this.guestMove.moveX,
+          moveY: this.guestMove.moveY,
+          sprint: this.guestMove.sprint,
+          shootHeld: this.guestMove.shootHeld,
+          actions: [...this.guestActions],
+        });
+      }
+    } finally {
+      this.inFlight = false;
+      if (this.dirty && !this.closed) {
+        this.scheduleFlush(false);
+      }
+    }
+  }
+
+  public ingestRelayRoom(room: H2HRoomDoc) {
+    if (this.closed) return;
+
+    if (this.role === 'guest') {
+      const hr = room.hostRelay;
+      if (!hr) return;
+
+      if (hr.seq > this.lastInboundHostSeq && hr.players.length > 0) {
+        this.lastInboundHostSeq = hr.seq;
+        const snapshot: H2HSnapshot = {
+          seq: hr.seq,
+          ball: { ...hr.ball },
+          players: hr.players.map((p) => [
+            p.id,
+            p.x,
+            p.y,
+            p.vx,
+            p.vy,
+            p.fx,
+            p.fy,
+            p.st,
+            p.tt,
+            p.su,
+            p.kc,
+            p.sk,
+          ]),
+          p1Id: hr.p1Id,
+          p2Id: hr.p2Id || null,
+          stats: { ...hr.stats },
+        };
+        this.callbacks.onMessage?.({ type: 'snapshot', snapshot });
+      }
+
+      if (hr.evSeq > this.lastInboundHostEvSeq) {
+        this.lastInboundHostEvSeq = hr.evSeq;
+        if (hr.evType === 'fulltime') {
+          this.callbacks.onMessage?.({ type: 'fulltime', summary: { ...hr.evSummary } });
+        } else if (hr.evType === 'leave') {
+          this.callbacks.onMessage?.({ type: 'leave' });
+        }
+      }
+      return;
+    }
+
+    // Host reading guestRelay
+    const gr = room.guestRelay;
+    if (!gr) return;
+
+    let passPressed = false;
+    let throughPressed = false;
+    let shootReleased = false;
+    let switchPressed = false;
+    let tacklePressed = false;
+    let skillPressed = false;
+    let hasInputAct = false;
+
+    const sortedActions = [...(gr.actions || [])].sort((a, b) => a.seq - b.seq);
+    for (const act of sortedActions) {
+      if (act.seq <= this.lastInboundGuestActSeq) continue;
+      this.lastInboundGuestActSeq = act.seq;
+      if (act.kind === 'pass') {
+        passPressed = true;
+        hasInputAct = true;
+      } else if (act.kind === 'through') {
+        throughPressed = true;
+        hasInputAct = true;
+      } else if (act.kind === 'shootRel') {
+        shootReleased = true;
+        hasInputAct = true;
+      } else if (act.kind === 'switch') {
+        switchPressed = true;
+        hasInputAct = true;
+      } else if (act.kind === 'tackle') {
+        tacklePressed = true;
+        hasInputAct = true;
+      } else if (act.kind === 'skill') {
+        skillPressed = true;
+        hasInputAct = true;
+      } else if (act.kind === 'powerplay') {
+        this.callbacks.onMessage?.({ type: 'request_powerplay' });
+      } else if (act.kind === 'leave') {
+        this.callbacks.onMessage?.({ type: 'leave' });
+      }
+    }
+
+    if (gr.seq > this.lastInboundGuestSeq || hasInputAct) {
+      this.lastInboundGuestSeq = Math.max(this.lastInboundGuestSeq, gr.seq);
+      this.callbacks.onMessage?.({
+        type: 'input',
+        seq: gr.seq,
+        input: {
+          moveX: gr.moveX,
+          moveY: gr.moveY,
+          sprint: gr.sprint,
+          shootHeld: gr.shootHeld,
+          passPressed,
+          throughPressed,
+          shootReleased,
+          switchPressed,
+          tacklePressed,
+          skillPressed,
+        },
+      });
+    }
+  }
+
+  public close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.dirty = false;
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
     }
   }
 }

@@ -9,6 +9,8 @@ import {
 import {
   H2HGateMode,
   H2HGateState,
+  H2HGuestRelayPacket,
+  H2HHostRelayPacket,
   H2HRole,
   H2HRoomDoc,
   SquadUpgrades,
@@ -51,6 +53,7 @@ export async function createH2HRoom(params: {
   topicId: TopicId;
   halfDurationSec: number;
   offerSdp: string;
+  hostIce?: string[];
 }): Promise<H2HRoomDoc> {
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in with Google to host a Head-to-Head room.');
@@ -72,6 +75,10 @@ export async function createH2HRoom(params: {
     guestAccepted: false,
   };
 
+  const safeHostIce = (params.hostIce || [])
+    .filter((s) => typeof s === 'string' && s.length <= 600)
+    .slice(0, 15);
+
   const docData: H2HRoomDoc = {
     roomCode: code,
     hostUid: user.uid,
@@ -86,7 +93,7 @@ export async function createH2HRoom(params: {
     status: 'waiting',
     offerSdp: params.offerSdp.slice(0, 20000),
     answerSdp: '',
-    hostIce: [],
+    hostIce: safeHostIce,
     guestIce: [],
     gate: initialGate,
   };
@@ -233,6 +240,54 @@ export async function respondH2HGate(
     await updateDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function enableH2HRelay(roomCode: string): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(code)) return;
+  const ref = doc(db, 'h2h_rooms', code);
+  try {
+    await updateDoc(ref, {
+      status: 'relay',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore if already in relay or finished
+  }
+}
+
+export async function pushHostRelayPacket(
+  roomCode: string,
+  packet: H2HHostRelayPacket
+): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(code)) return;
+  const ref = doc(db, 'h2h_rooms', code);
+  try {
+    await updateDoc(ref, {
+      hostRelay: packet,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient write errors if match finished
+  }
+}
+
+export async function pushGuestRelayPacket(
+  roomCode: string,
+  packet: H2HGuestRelayPacket
+): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(code)) return;
+  const ref = doc(db, 'h2h_rooms', code);
+  try {
+    await updateDoc(ref, {
+      guestRelay: packet,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient write errors if match finished
   }
 }
 

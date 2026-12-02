@@ -24,4 +24,5 @@
 13. **H2H Room Listing / Scraping**: User `alice` executes `getDocs(collection(db, 'h2h_rooms'))` (`allow list` denied).
 14. **H2H Opponent Acceptance Forgery**: Host tries to update `gate.guestAccepted = true` or Guest tries to update `gate.hostAccepted = true` (`HostGateRespond` / `GuestGateRespond` isolate opponent fields).
 15. **H2H Finished Room Re-open**: Participant attempts to update an `h2h_rooms` doc after `status == 'finished'` (Terminal State Locking).
+16. **H2H Cross-Peer Relay Tampering**: Guest tries to overwrite `hostRelay` or Host tries to overwrite `guestRelay`, or an outsider tries to enable `status: 'relay'`.
 

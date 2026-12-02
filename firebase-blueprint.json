@@ -231,7 +231,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["waiting", "ready", "finished"],
+          "enum": ["waiting", "ready", "relay", "finished"],
           "maxLength": 20
         },
         "offerSdp": {
@@ -253,6 +253,14 @@
         "gate": {
           "type": "object",
           "description": "Synchronized OST problem and dual-acceptance barrier state"
+        },
+        "hostRelay": {
+          "type": "object",
+          "description": "Optional Cloud Relay state packet from host when direct WebRTC P2P is blocked"
+        },
+        "guestRelay": {
+          "type": "object",
+          "description": "Optional Cloud Relay input & discrete action packet from guest when direct WebRTC P2P is blocked"
         },
         "createdAt": {
           "type": "string",

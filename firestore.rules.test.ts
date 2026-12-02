@@ -26,4 +26,5 @@ export const DIRTY_DOZEN_VECTORS: RuleTestVector[] = [
   { id: 12, name: 'Cross-User Leaderboard Tampering', collection: 'leaderboard', operation: 'update', expected: 'PERMISSION_DENIED', reason: 'isOwner(userId) blocks writing another uid entry' },
   { id: 13, name: 'H2H Room Enumeration', collection: 'h2h_rooms', operation: 'list', expected: 'PERMISSION_DENIED', reason: 'allow list: if false on /h2h_rooms/{roomCode}' },
   { id: 14, name: 'H2H Opponent Acceptance Forgery', collection: 'h2h_rooms', operation: 'update', expected: 'PERMISSION_DENIED', reason: 'HostGateRespond / GuestGateRespond enforce opponent gate fields unchanged' },
+  { id: 15, name: 'H2H Cross-Peer Relay Tampering', collection: 'h2h_rooms', operation: 'update', expected: 'PERMISSION_DENIED', reason: 'HostRelay / GuestRelay restrict writes strictly to hostUid / guestUid during relay status' },
 ];

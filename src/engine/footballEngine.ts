@@ -1362,9 +1362,9 @@ export class FootballEngine {
       this.stats.clockSec = Math.min(this.opts.halfDurationSec, this.stats.clockSec + dt);
     }
 
-    // Advance snapshot age for bounded dead-reckoning between packets
-    this.remoteSnapAge = Math.min(0.11, this.remoteSnapAge + dt);
-    const canDeadReckon = this.remoteSnapAge < 0.1;
+    // Advance snapshot age for bounded dead-reckoning between packets (supports both WebRTC & Cloud Relay)
+    this.remoteSnapAge = Math.min(0.2, this.remoteSnapAge + dt);
+    const canDeadReckon = this.remoteSnapAge < 0.18;
 
     // Reconcile players every render frame (prevents sawtooth freeze-and-snap between 45Hz packets)
     this.players.forEach((p) => {
