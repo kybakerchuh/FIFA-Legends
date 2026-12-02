@@ -152,6 +152,7 @@ export default function App() {
   });
   const remoteSnapshotRef = useRef<H2HSnapshot | null>(null);
   const lastSnapshotSeqRef = useRef<number>(0);
+  const lastGuestInputSeqRef = useRef<number>(0);
   const resolvedGateRoundRef = useRef<number>(0);
   const gateCounterRef = useRef<number>(0);
   const h2hUnsubRef = useRef<(() => void) | null>(null);
@@ -554,6 +555,7 @@ export default function App() {
     setH2hOpponentDisconnected(false);
     remoteSnapshotRef.current = null;
     lastSnapshotSeqRef.current = 0;
+    lastGuestInputSeqRef.current = 0;
     resolvedGateRoundRef.current = 0;
     gateCounterRef.current = 0;
   }, []);
@@ -597,6 +599,7 @@ export default function App() {
       setH2hOpponentDisconnected(false);
       remoteSnapshotRef.current = null;
       lastSnapshotSeqRef.current = 0;
+      lastGuestInputSeqRef.current = 0;
       resolvedGateRoundRef.current = 0;
       gateCounterRef.current = 0;
       remoteP2InputRef.current = {
@@ -658,8 +661,15 @@ export default function App() {
         onMessage: (msg) => {
           if (msg.type === 'input' && role === 'host') {
             const prev = remoteP2InputRef.current;
+            const isNewest = msg.seq === undefined || msg.seq >= lastGuestInputSeqRef.current;
+            if (msg.seq !== undefined && msg.seq > lastGuestInputSeqRef.current) {
+              lastGuestInputSeqRef.current = msg.seq;
+            }
             remoteP2InputRef.current = {
-              ...msg.input,
+              moveX: isNewest ? msg.input.moveX : prev.moveX,
+              moveY: isNewest ? msg.input.moveY : prev.moveY,
+              sprint: isNewest ? msg.input.sprint : prev.sprint,
+              shootHeld: isNewest ? msg.input.shootHeld : prev.shootHeld,
               passPressed: prev.passPressed || msg.input.passPressed,
               throughPressed: prev.throughPressed || msg.input.throughPressed,
               shootReleased: prev.shootReleased || msg.input.shootReleased,

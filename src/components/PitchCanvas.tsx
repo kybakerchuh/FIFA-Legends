@@ -218,6 +218,13 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     let hudTimer = 0;
     let netSyncTimer = 0;
     let snapshotSeq = 0;
+    let inputSeq = 0;
+    let lastSentMoveX = 0;
+    let lastSentMoveY = 0;
+    let lastSentSprint = false;
+    let lastSentShootHeld = false;
+    let lastHostPhase = engine.stats.phase;
+    let lastHostOwner = engine.ball.ownerId;
     let prevGpButtons: boolean[] = [];
 
     const readInputs = (): { p1: InputState; p2?: InputState } => {
@@ -334,8 +341,21 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       netSyncTimer += dt;
 
       if (h2hRole === 'guest') {
+        let latestP1: InputState = {
+          moveX: 0,
+          moveY: 0,
+          sprint: false,
+          passPressed: false,
+          throughPressed: false,
+          shootHeld: false,
+          shootReleased: false,
+          switchPressed: false,
+          tacklePressed: false,
+          skillPressed: false,
+        };
         if (!pausedRef.current) {
           const { p1 } = readInputs();
+          latestP1 = p1;
           const hasDiscreteEvent =
             p1.passPressed ||
             p1.throughPressed ||
@@ -343,13 +363,32 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             p1.switchPressed ||
             p1.tacklePressed ||
             Boolean(p1.skillPressed);
-          if ((hasDiscreteEvent || netSyncTimer >= 0.032) && rtcClient?.isOpen()) {
-            netSyncTimer = 0;
-            rtcClient.send({ type: 'input', input: p1 });
+          const continuousChanged =
+            Math.abs(p1.moveX - lastSentMoveX) > 0.04 ||
+            Math.abs(p1.moveY - lastSentMoveY) > 0.04 ||
+            p1.sprint !== lastSentSprint ||
+            p1.shootHeld !== lastSentShootHeld;
+
+          if (rtcClient?.isOpen()) {
+            if (hasDiscreteEvent) {
+              netSyncTimer = 0;
+              lastSentMoveX = p1.moveX;
+              lastSentMoveY = p1.moveY;
+              lastSentSprint = p1.sprint;
+              lastSentShootHeld = p1.shootHeld;
+              rtcClient.send({ type: 'input', input: p1, seq: ++inputSeq });
+            } else if (continuousChanged || netSyncTimer >= 0.022) {
+              netSyncTimer = 0;
+              lastSentMoveX = p1.moveX;
+              lastSentMoveY = p1.moveY;
+              lastSentSprint = p1.sprint;
+              lastSentShootHeld = p1.shootHeld;
+              rtcClient.sendFast({ type: 'input', input: p1, seq: ++inputSeq });
+            }
           }
         }
         if (remoteSnapshotRef?.current) {
-          engine.applyRemoteSnapshot(remoteSnapshotRef.current, dt);
+          engine.applyRemoteSnapshot(remoteSnapshotRef.current, dt, latestP1);
         }
       } else {
         if (!pausedRef.current && !manualPause) {
@@ -367,9 +406,20 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           engine.update(dt, p1, effectiveP2);
         }
 
-        if (h2hRole === 'host' && netSyncTimer >= 0.033 && rtcClient?.isOpen()) {
-          netSyncTimer = 0;
-          rtcClient.send({ type: 'snapshot', snapshot: engine.exportSnapshot(++snapshotSeq) });
+        if (h2hRole === 'host' && rtcClient?.isOpen()) {
+          const phaseChanged = engine.stats.phase !== lastHostPhase;
+          const ownerChanged = engine.ball.ownerId !== lastHostOwner;
+          if (netSyncTimer >= 0.022 || phaseChanged || ownerChanged) {
+            netSyncTimer = 0;
+            lastHostPhase = engine.stats.phase;
+            lastHostOwner = engine.ball.ownerId;
+            const snap = engine.exportSnapshot(++snapshotSeq);
+            if (phaseChanged && (engine.stats.phase === 'goal' || engine.stats.phase === 'halftime')) {
+              rtcClient.send({ type: 'snapshot', snapshot: snap });
+            } else {
+              rtcClient.sendFast({ type: 'snapshot', snapshot: snap });
+            }
+          }
         }
       }
 

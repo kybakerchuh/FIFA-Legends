@@ -290,8 +290,8 @@ export interface H2HSnapshot {
     ownerId: string | null;
     lastTouchTeam: 'home' | 'away' | null;
   };
-  // [id, x, y, vx, vy, fx, fy, stamina, tackleTimer, stunTimer, kickCooldown]
-  players: [string, number, number, number, number, number, number, number, number, number, number][];
+  // [id, x, y, vx, vy, fx, fy, stamina, tackleTimer, stunTimer, kickCooldown, skillTimer?]
+  players: [string, number, number, number, number, number, number, number, number, number, number, number?][];
   p1Id: string;
   p2Id: string | null;
   stats: {

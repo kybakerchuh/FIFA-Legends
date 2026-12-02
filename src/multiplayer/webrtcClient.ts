@@ -2,7 +2,7 @@ import { InputState } from '../engine/footballEngine';
 import { H2HSnapshot } from '../types/game';
 
 export type H2HDataMessage =
-  | { type: 'input'; input: InputState }
+  | { type: 'input'; input: InputState; seq?: number }
   | { type: 'snapshot'; snapshot: H2HSnapshot }
   | { type: 'request_powerplay' }
   | {
@@ -36,6 +36,7 @@ const RTC_CONFIG: RTCConfiguration = {
 export class WebRTCH2HClient {
   private pc: RTCPeerConnection;
   private dc: RTCDataChannel | null = null;
+  private fastDc: RTCDataChannel | null = null;
   private callbacks: WebRTCH2HCallbacks = {};
   private localIceList: string[] = [];
   private seenRemoteIce = new Set<string>();
@@ -103,7 +104,7 @@ export class WebRTCH2HClient {
     }, 220);
   }
 
-  private attachDataChannel(channel: RTCDataChannel) {
+  private attachReliableChannel(channel: RTCDataChannel) {
     this.dc = channel;
     channel.onopen = () => {
       if (!this.closed) this.callbacks.onOpen?.();
@@ -127,9 +128,31 @@ export class WebRTCH2HClient {
     };
   }
 
+  private attachFastChannel(channel: RTCDataChannel) {
+    this.fastDc = channel;
+    channel.onmessage = (evt) => {
+      if (this.closed) return;
+      try {
+        const parsed = JSON.parse(String(evt.data)) as H2HDataMessage;
+        this.callbacks.onMessage?.(parsed);
+      } catch {
+        // ignore malformed packet
+      }
+    };
+  }
+
   public async createHostOffer(): Promise<string> {
-    const channel = this.pc.createDataChannel('ost-h2h', { ordered: true });
-    this.attachDataChannel(channel);
+    // Reliable ordered channel for match control & discrete button actions
+    const reliable = this.pc.createDataChannel('ost-h2h', { ordered: true });
+    this.attachReliableChannel(reliable);
+
+    // Unordered zero-retransmit channel for high-rate snapshots & movement (prevents head-of-line rubber-banding)
+    const fast = this.pc.createDataChannel('ost-h2h-fast', {
+      ordered: false,
+      maxRetransmits: 0,
+    });
+    this.attachFastChannel(fast);
+
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
     return JSON.stringify(offer);
@@ -137,7 +160,11 @@ export class WebRTCH2HClient {
 
   public async acceptHostOffer(offerSdpJson: string): Promise<{ answerSdp: string; initialIce: string[] }> {
     this.pc.ondatachannel = (e) => {
-      this.attachDataChannel(e.channel);
+      if (e.channel.label === 'ost-h2h-fast') {
+        this.attachFastChannel(e.channel);
+      } else {
+        this.attachReliableChannel(e.channel);
+      }
     };
     const offer = JSON.parse(offerSdpJson) as RTCSessionDescriptionInit;
     await this.pc.setRemoteDescription(new RTCSessionDescription(offer));
@@ -199,12 +226,30 @@ export class WebRTCH2HClient {
     }
   }
 
+  public sendFast(msg: H2HDataMessage) {
+    if (this.closed) return;
+    const target = this.fastDc?.readyState === 'open' ? this.fastDc : this.dc;
+    if (!target || target.readyState !== 'open') return;
+    // Skip frame if channel buffer is backed up to prevent queue-bloat rubber-banding
+    if (target.bufferedAmount > 8192) return;
+    try {
+      target.send(JSON.stringify(msg));
+    } catch {
+      // ignore transient send errors
+    }
+  }
+
   public close() {
     if (this.closed) return;
     this.closed = true;
     if (this.iceFlushTimer !== null) {
       clearTimeout(this.iceFlushTimer);
       this.iceFlushTimer = null;
+    }
+    try {
+      this.fastDc?.close();
+    } catch {
+      // ignore
     }
     try {
       this.dc?.close();
