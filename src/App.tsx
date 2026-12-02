@@ -43,7 +43,7 @@ import {
 import {
   enableH2HRelay,
   finishH2HRoom,
-  getH2HRoom,
+  getH2HRoomFromServer,
   pushH2HGateRound,
   respondH2HGate,
   subscribeH2HRoom,
@@ -171,6 +171,7 @@ export default function App() {
   } | null>(null);
   const [h2hGateAcceptPending, setH2hGateAcceptPending] = useState(false);
   const [h2hGateError, setH2hGateError] = useState<string | null>(null);
+  const [h2hSyncError, setH2hSyncError] = useState<string | null>(null);
   const [h2hOpponentDisconnected, setH2hOpponentDisconnected] = useState(false);
   const [h2hGuestLiveSync, setH2hGuestLiveSync] = useState(false);
 
@@ -193,6 +194,14 @@ export default function App() {
   const gatePushInFlightRef = useRef<number | null>(null);
   const h2hGateRef = useRef<H2HGateState | null>(null);
   h2hGateRef.current = h2hGate;
+  const h2hLocalGateRef = useRef<{
+    roundId: number;
+    done: boolean;
+    correct: boolean;
+    accepted: boolean;
+  } | null>(null);
+  h2hLocalGateRef.current = h2hLocalGate;
+  const handleRoomSnapshotRef = useRef<((updated: H2HRoomDoc) => void) | null>(null);
   const h2hUnsubRef = useRef<(() => void) | null>(null);
   const h2hSessionRef = useRef(h2hSession);
   h2hSessionRef.current = h2hSession;
@@ -580,6 +589,7 @@ export default function App() {
   const cleanupH2HSession = useCallback((notifyPeer = true) => {
     h2hUnsubRef.current?.();
     h2hUnsubRef.current = null;
+    handleRoomSnapshotRef.current = null;
     const cur = h2hSessionRef.current;
     if (cur) {
       if (notifyPeer && cur.rtcClient.isOpen()) {
@@ -593,9 +603,11 @@ export default function App() {
     h2hGateRef.current = null;
     setH2hResolvedRound(0);
     setH2hLocalGate(null);
+    h2hLocalGateRef.current = null;
     setH2hPeerGate(null);
     setH2hGateAcceptPending(false);
     setH2hGateError(null);
+    setH2hSyncError(null);
     setH2hOpponentDisconnected(false);
     setH2hGuestLiveSync(false);
     remoteSnapshotRef.current = null;
@@ -615,6 +627,9 @@ export default function App() {
 
   const applyServerGate = useCallback((nextGate: H2HGateState | null) => {
     if (!nextGate) return;
+    if (nextGate.mode !== 'none' && nextGate.roundId > 0) {
+      setH2hSyncError(null);
+    }
     if (nextGate.roundId > gateCounterRef.current) {
       gateCounterRef.current = nextGate.roundId;
     }
@@ -651,11 +666,18 @@ export default function App() {
       askedQuestionsRef.current.add(q.id);
       pushH2HGateRound(cur.roomCode, nextRound, mode, q.id)
         .then((pushed) => {
+          setH2hSyncError(null);
           if (pushed) applyServerGate(pushed);
         })
         .catch((err) => {
           console.error('Failed to push H2H gate:', err);
           gateCounterRef.current = baseRound;
+          const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+          if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+            setH2hSyncError('Account session expired or room permission denied. Tap Quit and rejoin.');
+          } else {
+            setH2hSyncError('Retrying Kickoff OST Question sync...');
+          }
         })
         .finally(() => {
           if (gatePushInFlightRef.current === nextRound) {
@@ -683,9 +705,11 @@ export default function App() {
       setH2hOpponentDisconnected(false);
       setH2hResolvedRound(0);
       setH2hLocalGate(null);
+      h2hLocalGateRef.current = null;
       setH2hPeerGate(null);
       setH2hGateAcceptPending(false);
       setH2hGateError(null);
+      setH2hSyncError(null);
       setH2hGuestLiveSync(false);
       remoteSnapshotRef.current = null;
       lastSnapshotSeqRef.current = 0;
@@ -870,6 +894,7 @@ export default function App() {
 
         applyServerGate(updated.gate);
       };
+      handleRoomSnapshotRef.current = handleRoomSnapshot;
 
       h2hUnsubRef.current?.();
       h2hUnsubRef.current = subscribeH2HRoom(
@@ -966,45 +991,62 @@ export default function App() {
     h2hSession && (!mergedH2HGate || mergedH2HGate.roundId === 0 || mergedH2HGate.mode === 'none')
   );
 
-  // Safety poll while an H2H OST gate is open (recovers from delayed/coalesced onSnapshot on school Wi-Fi)
+  // Safety poll while an H2H OST gate is open or guest is syncing live pitch (recovers from delayed/coalesced onSnapshot on school Wi-Fi)
+  const waitingForGuestLiveSync = Boolean(
+    h2hSession?.role === 'guest' &&
+      !activeH2HGate &&
+      !waitingForInitialH2HGate &&
+      !h2hGuestLiveSync
+  );
+
   useEffect(() => {
     if (
       !h2hSession ||
-      (!activeH2HGate && !waitingForInitialH2HGate) ||
+      (!activeH2HGate && !waitingForInitialH2HGate && !waitingForGuestLiveSync) ||
       h2hOpponentDisconnected ||
       matchSummary
     ) {
       return;
     }
 
-    const pollId = window.setInterval(async () => {
+    let cancelled = false;
+    const pollRoom = async () => {
+      if (cancelled) return;
       try {
-        const fresh = await getH2HRoom(h2hSession.roomCode);
-        if (!fresh) return;
-        if (fresh.status === 'finished' && !matchSummaryRef.current) {
-          setH2hOpponentDisconnected(true);
-          return;
-        }
-        applyServerGate(fresh.gate);
+        const fresh = await getH2HRoomFromServer(h2hSession.roomCode);
+        if (!fresh || cancelled) return;
+        handleRoomSnapshotRef.current?.(fresh);
         if (
           h2hSession.role === 'host' &&
-          (fresh.gate.roundId === 0 || fresh.gate.mode === 'none')
+          (fresh.gate.roundId === 0 || fresh.gate.mode === 'none') &&
+          gatePushInFlightRef.current === null
         ) {
           triggerH2HGateProblem('warmup');
         }
       } catch {
         // Ignore transient poll errors; next interval retries
       }
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      void pollRoom();
+    }, 450);
+    const pollId = window.setInterval(() => {
+      void pollRoom();
     }, 1500);
 
-    return () => clearInterval(pollId);
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      clearInterval(pollId);
+    };
   }, [
     h2hSession,
     activeH2HGate,
     waitingForInitialH2HGate,
+    waitingForGuestLiveSync,
     h2hOpponentDisconnected,
     matchSummary,
-    applyServerGate,
     triggerH2HGateProblem,
   ]);
 
@@ -1204,7 +1246,7 @@ export default function App() {
             h2hOpponentDisconnected={h2hOpponentDisconnected}
             h2hSyncMessage={
               waitingForInitialH2HGate
-                ? 'Preparing Kickoff OST Question...'
+                ? h2hSyncError || 'Preparing Kickoff OST Question...'
                 : h2hSession?.role === 'guest' &&
                   !activeH2HGate &&
                   !waitingForInitialH2HGate &&
@@ -1970,12 +2012,17 @@ export default function App() {
                 incorrect: prev.incorrect + (correct ? 0 : 1),
               }));
               setH2hGateError(null);
-              setH2hLocalGate((prev) => ({
+              const alreadyAccepted = Boolean(
+                h2hLocalGateRef.current?.roundId === roundId && h2hLocalGateRef.current.accepted
+              );
+              const nextLocal = {
                 roundId,
                 done: true,
                 correct,
-                accepted: prev?.roundId === roundId ? prev.accepted : false,
-              }));
+                accepted: alreadyAccepted,
+              };
+              h2hLocalGateRef.current = nextLocal;
+              setH2hLocalGate(nextLocal);
               if (!h2hSession.rtcClient.isRelayMode() && h2hSession.rtcClient.isOpen()) {
                 h2hSession.rtcClient.send({
                   type: 'gate_ack',
@@ -1983,7 +2030,7 @@ export default function App() {
                   role: h2hSession.role,
                   done: true,
                   correct,
-                  accepted: false,
+                  accepted: alreadyAccepted,
                 });
               }
               try {
@@ -1994,7 +2041,9 @@ export default function App() {
                   {
                     done: true,
                     correct,
-                    accepted: false,
+                    accepted: Boolean(
+                      h2hLocalGateRef.current?.roundId === roundId && h2hLocalGateRef.current.accepted
+                    ),
                   }
                 );
                 applyServerGate(updatedGate);
@@ -2006,6 +2055,13 @@ export default function App() {
               const roundId = activeH2HGate.roundId;
               setH2hGateAcceptPending(true);
               setH2hGateError(null);
+              const optimisticLocal = {
+                roundId,
+                done: true,
+                correct,
+                accepted: true,
+              };
+              h2hLocalGateRef.current = optimisticLocal;
               try {
                 const updatedGate = await respondH2HGate(
                   h2hSession.roomCode,
@@ -2018,12 +2074,7 @@ export default function App() {
                   }
                 );
                 applyServerGate(updatedGate);
-                setH2hLocalGate({
-                  roundId,
-                  done: true,
-                  correct,
-                  accepted: true,
-                });
+                setH2hLocalGate(optimisticLocal);
                 if (!h2hSession.rtcClient.isRelayMode() && h2hSession.rtcClient.isOpen()) {
                   h2hSession.rtcClient.send({
                     type: 'gate_ack',

@@ -16,7 +16,7 @@ import {
   enableH2HRelay,
   finishH2HRoom,
   generateRoomCode,
-  getH2HRoom,
+  getH2HRoomFromServer,
   isValidRoomCodeFormat,
   joinH2HRoom,
   normalizeRoomCode,
@@ -106,6 +106,24 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
     };
   }, []);
 
+  const lobbySyncHandlerRef = useRef<((updated: H2HRoomDoc) => void) | null>(null);
+
+  useEffect(() => {
+    if (!roomCode || (stage !== 'waiting' && stage !== 'connecting')) return;
+    const id = window.setInterval(async () => {
+      if (handedOffRef.current || activatingRelayRef.current) return;
+      try {
+        const fresh = await getH2HRoomFromServer(roomCode);
+        if (fresh && !handedOffRef.current) {
+          lobbySyncHandlerRef.current?.(fresh);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 2000);
+    return () => clearInterval(id);
+  }, [roomCode, stage]);
+
   const activateRelayFallback = async (
     code: string,
     role: H2HRole,
@@ -117,30 +135,63 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
       clearTimeout(connectTimerRef.current);
       connectTimerRef.current = null;
     }
-    unsubRef.current?.();
-    unsubRef.current = null;
-    rtcRef.current?.close();
-    rtcRef.current = null;
 
     setStatusMsg('Switching to Cloud Relay for school Wi-Fi compatibility...');
     if (!alreadyEnabled) {
       const enabled = await enableH2HRelay(code);
       if (!enabled && latestRoomRef.current?.status !== 'relay') {
-        activatingRelayRef.current = false;
-        setStage('error');
-        setStatusMsg('Could not switch room to Cloud Relay. Please close and retry.');
-        return;
+        try {
+          const fresh = await getH2HRoomFromServer(code);
+          if (fresh) latestRoomRef.current = fresh;
+        } catch {
+          // ignore
+        }
+        if (latestRoomRef.current?.status !== 'relay') {
+          activatingRelayRef.current = false;
+          if (latestRoomRef.current?.status === 'finished') {
+            unsubRef.current?.();
+            unsubRef.current = null;
+            rtcRef.current?.close();
+            rtcRef.current = null;
+            setStage('error');
+            setStatusMsg('Match room was closed.');
+          } else {
+            setStage('error');
+            setStatusMsg('Could not switch room to Cloud Relay. Please close and retry.');
+          }
+          return;
+        }
       }
     }
 
-    const latest = latestRoomRef.current;
-    if (!latest) {
+    let latest = latestRoomRef.current;
+    if (!latest || !latest.guestUid) {
+      try {
+        const fresh = await getH2HRoomFromServer(code);
+        if (fresh) {
+          latestRoomRef.current = fresh;
+          latest = fresh;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!latest || latest.status === 'finished') {
       activatingRelayRef.current = false;
+      unsubRef.current?.();
+      unsubRef.current = null;
+      rtcRef.current?.close();
+      rtcRef.current = null;
       setStage('error');
-      setStatusMsg('Lost room state while connecting. Please retry.');
+      setStatusMsg(latest?.status === 'finished' ? 'Match room was closed.' : 'Lost room state while connecting. Please retry.');
       return;
     }
 
+    unsubRef.current?.();
+    unsubRef.current = null;
+    rtcRef.current?.close();
+    rtcRef.current = null;
     handedOffRef.current = true;
     const relay = new FirestoreRelayClient(code, role);
     onConnected({
@@ -225,38 +276,45 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
       setStage('waiting');
       setStatusMsg('Share this code with your opponent on their device.');
 
+      const handleHostRoomUpdate = async (updated: H2HRoomDoc) => {
+        if (!updated || handedOffRef.current) return;
+        latestRoomRef.current = updated;
+        setRoomDoc(updated);
+
+        if (updated.status === 'relay') {
+          void activateRelayFallback(code, 'host', true);
+          return;
+        }
+
+        if (updated.status === 'ready' && updated.answerSdp && !answerAppliedRef.current) {
+          answerAppliedRef.current = true;
+          setStage('connecting');
+          setStatusMsg(`${updated.guestName || 'Opponent'} joined! Connecting live pitch...`);
+          startRelayFallbackTimer('host', code, 4500);
+          try {
+            await rtc.applyGuestAnswer(updated.answerSdp);
+          } catch {
+            void activateRelayFallback(code, 'host', false);
+          }
+        }
+
+        if (updated.guestIce && updated.guestIce.length > 0) {
+          await rtc.addRemoteIceCandidates(updated.guestIce);
+        }
+
+        if (updated.status === 'finished' && !handedOffRef.current) {
+          setStage('error');
+          setStatusMsg('Match room was closed.');
+        }
+      };
+      lobbySyncHandlerRef.current = (u) => {
+        void handleHostRoomUpdate(u);
+      };
+
       unsubRef.current = subscribeH2HRoom(
         code,
-        async (updated) => {
-          if (!updated || handedOffRef.current) return;
-          latestRoomRef.current = updated;
-          setRoomDoc(updated);
-
-          if (updated.status === 'relay') {
-            void activateRelayFallback(code, 'host', true);
-            return;
-          }
-
-          if (updated.status === 'ready' && updated.answerSdp && !answerAppliedRef.current) {
-            answerAppliedRef.current = true;
-            setStage('connecting');
-            setStatusMsg(`${updated.guestName || 'Opponent'} joined! Connecting live pitch...`);
-            startRelayFallbackTimer('host', code, 4500);
-            try {
-              await rtc.applyGuestAnswer(updated.answerSdp);
-            } catch {
-              void activateRelayFallback(code, 'host', false);
-            }
-          }
-
-          if (updated.guestIce && updated.guestIce.length > 0) {
-            await rtc.addRemoteIceCandidates(updated.guestIce);
-          }
-
-          if (updated.status === 'finished' && !handedOffRef.current) {
-            setStage('error');
-            setStatusMsg('Match room was closed.');
-          }
+        (updated) => {
+          if (updated) void handleHostRoomUpdate(updated);
         },
         (err) => {
           setStage('error');
@@ -287,7 +345,7 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
     setStatusMsg(`Looking up room ${code}...`);
 
     try {
-      const existing = await getH2HRoom(code);
+      const existing = await getH2HRoomFromServer(code);
       if (!existing) {
         setStage('error');
         setStatusMsg(`Room "${code}" was not found. Double-check the code with your classmate.`);
@@ -364,23 +422,30 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
       setStatusMsg(`Connected to ${existing.hostName}'s room! Joining live pitch...`);
       startRelayFallbackTimer('guest', code, 6500);
 
+      const handleGuestRoomUpdate = async (updated: H2HRoomDoc) => {
+        if (!updated || handedOffRef.current) return;
+        latestRoomRef.current = updated;
+        setRoomDoc(updated);
+        if (updated.status === 'relay') {
+          void activateRelayFallback(code, 'guest', true);
+          return;
+        }
+        if (updated.hostIce && updated.hostIce.length > 0) {
+          await rtc.addRemoteIceCandidates(updated.hostIce);
+        }
+        if (updated.status === 'finished' && !handedOffRef.current) {
+          setStage('error');
+          setStatusMsg('Host closed the room before kickoff.');
+        }
+      };
+      lobbySyncHandlerRef.current = (u) => {
+        void handleGuestRoomUpdate(u);
+      };
+
       unsubRef.current = subscribeH2HRoom(
         code,
-        async (updated) => {
-          if (!updated || handedOffRef.current) return;
-          latestRoomRef.current = updated;
-          setRoomDoc(updated);
-          if (updated.status === 'relay') {
-            void activateRelayFallback(code, 'guest', true);
-            return;
-          }
-          if (updated.hostIce && updated.hostIce.length > 0) {
-            await rtc.addRemoteIceCandidates(updated.hostIce);
-          }
-          if (updated.status === 'finished' && !handedOffRef.current) {
-            setStage('error');
-            setStatusMsg('Host closed the room before kickoff.');
-          }
+        (updated) => {
+          if (updated) void handleGuestRoomUpdate(updated);
         },
         (err) => {
           setStage('error');
