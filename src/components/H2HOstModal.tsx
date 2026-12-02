@@ -20,7 +20,10 @@ interface H2HOstModalProps {
   myName: string;
   opponentName: string;
   onSubmitAnswer: (correct: boolean) => void;
-  onAcceptContinue: () => void;
+  onAcceptContinue: (correct: boolean) => void;
+  onLeaveMatch?: () => void;
+  acceptPending?: boolean;
+  syncError?: string | null;
 }
 
 export const H2HOstModal: React.FC<H2HOstModalProps> = ({
@@ -31,6 +34,9 @@ export const H2HOstModal: React.FC<H2HOstModalProps> = ({
   opponentName,
   onSubmitAnswer,
   onAcceptContinue,
+  onLeaveMatch,
+  acceptPending = false,
+  syncError = null,
 }) => {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [showTip, setShowTip] = useState(false);
@@ -92,11 +98,20 @@ export const H2HOstModal: React.FC<H2HOstModalProps> = ({
       <div className="w-full max-w-2xl bg-[#14204a] border border-indigo-600/80 rounded-2xl shadow-2xl p-5 sm:p-6 my-auto">
         {/* Dual-Player Readiness Status Strip */}
         <div className="bg-[#0b1332]/85 border border-indigo-800 rounded-xl p-3 mb-4">
-          <div className="flex items-center justify-between text-[11px] text-indigo-300 mb-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-indigo-300 mb-2">
             <span className="font-menu inline-flex items-center gap-1.5 font-bold text-cyan-300">
               <Users className="w-3.5 h-3.5" />
               Match Paused — Both players must complete &amp; accept to continue
             </span>
+            {onLeaveMatch && (
+              <button
+                type="button"
+                onClick={onLeaveMatch}
+                className="font-menu text-[11px] font-bold text-indigo-300 hover:text-rose-300 transition-colors shrink-0"
+              >
+                Leave Match
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <div
@@ -239,6 +254,12 @@ export const H2HOstModal: React.FC<H2HOstModalProps> = ({
                 </div>
               </div>
 
+              {syncError && (
+                <div className="rounded-lg bg-rose-950/70 border border-rose-500/70 px-3 py-2 text-xs text-rose-200">
+                  {syncError}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <span className="text-xs text-indigo-200">
                   {myAccepted
@@ -249,11 +270,21 @@ export const H2HOstModal: React.FC<H2HOstModalProps> = ({
                 {!myAccepted ? (
                   <button
                     type="button"
-                    onClick={onAcceptContinue}
-                    className="font-menu inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-indigo-950 font-extrabold text-sm transition-colors"
+                    disabled={acceptPending}
+                    onClick={() => onAcceptContinue(isCorrect)}
+                    className="font-menu inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-70 text-indigo-950 font-extrabold text-sm transition-colors"
                   >
-                    <Sparkles className="w-4 h-4" />
-                    Accept &amp; Continue Match
+                    {acceptPending ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Confirming...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        {syncError ? 'Retry Accept & Continue Match' : 'Accept & Continue Match'}
+                      </>
+                    )}
                   </button>
                 ) : (
                   <div className="font-menu inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-900 border border-cyan-400/50 text-cyan-200 font-bold text-sm">

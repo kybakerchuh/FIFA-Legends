@@ -181,6 +181,35 @@ export async function pushH2HIceCandidates(
   }
 }
 
+const gateWriteChains = new Map<string, Promise<unknown>>();
+
+function enqueueGateWrite<T>(roomCode: string, fn: () => Promise<T>): Promise<T> {
+  const prev = gateWriteChains.get(roomCode) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  gateWriteChains.set(roomCode, next);
+  return next;
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      // Do not retry permanent permission/validation errors
+      if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+        throw err;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((res) => setTimeout(res, 180 * attempt));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 export async function pushH2HGateRound(
   roomCode: string,
   roundId: number,
@@ -202,14 +231,18 @@ export async function pushH2HGateRound(
     guestAccepted: false,
   };
 
-  try {
-    await updateDoc(ref, {
-      gate,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
+  return enqueueGateWrite(code, async () => {
+    try {
+      await withRetry(() =>
+        updateDoc(ref, {
+          gate,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  });
 }
 
 export async function respondH2HGate(
@@ -236,11 +269,13 @@ export async function respondH2HGate(
           updatedAt: serverTimestamp(),
         };
 
-  try {
-    await updateDoc(ref, payload);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
+  return enqueueGateWrite(code, async () => {
+    try {
+      await withRetry(() => updateDoc(ref, payload));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  });
 }
 
 export async function enableH2HRelay(roomCode: string): Promise<void> {

@@ -86,11 +86,19 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0)
   );
   const [manualPause, setManualPause] = useState(false);
+  const manualPauseRef = useRef(manualPause);
+  manualPauseRef.current = manualPause;
   const [keyPreset, setKeyPreset] = useState<'wasd' | 'arrows'>('wasd');
   const keyPresetRef = useRef<'wasd' | 'arrows'>('wasd');
   keyPresetRef.current = keyPreset;
   const rtcClientRef = useRef<H2HLinkClient | null | undefined>(rtcClient);
   rtcClientRef.current = rtcClient;
+  const onHalftimeRef = useRef(onHalftime);
+  onHalftimeRef.current = onHalftime;
+  const onFulltimeRef = useRef(onFulltime);
+  onFulltimeRef.current = onFulltime;
+  const onTriggerOstPowerPlayRef = useRef(onTriggerOstPowerPlay);
+  onTriggerOstPowerPlayRef.current = onTriggerOstPowerPlay;
   const [showControlsGuide, setShowControlsGuide] = useState(false);
 
   // Touch & Keyboard refs
@@ -123,7 +131,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       initialBoostSec,
       onGoal: () => {},
       onHalftime: () => {
-        onHalftime();
+        onHalftimeRef.current();
       },
       onFulltime: () => {
         const st = engine.stats;
@@ -136,8 +144,9 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           st.homeGoals * 15 +
           ostStatsRef.current.correct * 20;
 
-        if (h2hRole === 'host' && rtcClient?.isOpen()) {
-          rtcClient.send({
+        const activeRtc = rtcClientRef.current;
+        if (h2hRole === 'host' && activeRtc?.isOpen()) {
+          activeRtc.send({
             type: 'fulltime',
             summary: {
               homeGoals: st.homeGoals,
@@ -149,7 +158,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           });
         }
 
-        onFulltime({
+        onFulltimeRef.current({
           homeGoals: st.homeGoals,
           awayGoals: st.awayGoals,
           homeShots: st.homeShots,
@@ -168,6 +177,8 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
+        !pausedRef.current &&
+        !manualPauseRef.current &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
@@ -186,7 +197,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         }
       }
       if (e.code === 'KeyT' && engine.stats.ostPowerCharge >= 100 && !pausedRef.current) {
-        onTriggerOstPowerPlay();
+        onTriggerOstPowerPlayRef.current();
       }
       if (e.code === 'Escape' && config.competitionMode !== 'h2h') {
         setManualPause((p) => !p);
@@ -396,7 +407,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           engine.applyRemoteSnapshot(remoteSnapshotRef.current, dt, latestP1);
         }
       } else {
-        if (!pausedRef.current && !manualPause) {
+        if (!pausedRef.current && !manualPauseRef.current) {
           const { p1, p2 } = readInputs();
           let effectiveP2 = p2;
           if (h2hRole === 'host' && remoteP2InputRef) {
@@ -415,7 +426,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           const phaseChanged = engine.stats.phase !== lastHostPhase;
           const ownerChanged = engine.ball.ownerId !== lastHostOwner;
           const hostGap =
-            pausedRef.current && activeRtc.isRelayMode() && snapshotSeq > 0 ? 1.0 : minSyncGap;
+            pausedRef.current && activeRtc.isRelayMode() && snapshotSeq > 0 ? 3.5 : minSyncGap;
           if (netSyncTimer >= hostGap || phaseChanged || ownerChanged) {
             netSyncTimer = 0;
             lastHostPhase = engine.stats.phase;
@@ -466,7 +477,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       window.removeEventListener('gamepadconnected', handleGamepad);
       window.removeEventListener('gamepaddisconnected', handleGamepad);
     };
-  }, [config, homeKit, upgrades, initialBoostSec, onHalftime, onFulltime, onTriggerOstPowerPlay, engineRefOut, manualPause, h2hRole, remoteP2InputRef, remoteSnapshotRef]);
+  }, [config, homeKit, upgrades, initialBoostSec, engineRefOut, h2hRole, remoteP2InputRef, remoteSnapshotRef]);
 
   const remainingSec = Math.max(0, Math.ceil(config.halfDurationSec - hud.clockSec));
   const mins = Math.floor(remainingSec / 60);

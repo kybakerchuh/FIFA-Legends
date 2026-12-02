@@ -22,6 +22,14 @@ export type H2HDataMessage =
         homePossessionPct: number;
       };
     }
+  | {
+      type: 'gate_ack';
+      roundId: number;
+      role: H2HRole;
+      done: boolean;
+      correct: boolean;
+      accepted: boolean;
+    }
   | { type: 'leave' };
 
 export interface WebRTCH2HCallbacks {
