@@ -188,6 +188,7 @@ export default function App() {
   const lastGuestInputSeqRef = useRef<number>(0);
   const resolvedGateRoundRef = useRef<number>(0);
   const gateCounterRef = useRef<number>(0);
+  const gatePushInFlightRef = useRef<number | null>(null);
   const h2hGateRef = useRef<H2HGateState | null>(null);
   h2hGateRef.current = h2hGate;
   const h2hUnsubRef = useRef<(() => void) | null>(null);
@@ -599,6 +600,7 @@ export default function App() {
     lastGuestInputSeqRef.current = 0;
     resolvedGateRoundRef.current = 0;
     gateCounterRef.current = 0;
+    gatePushInFlightRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -606,6 +608,21 @@ export default function App() {
       h2hUnsubRef.current?.();
       h2hSessionRef.current?.rtcClient.close();
     };
+  }, []);
+
+  const applyServerGate = useCallback((nextGate: H2HGateState | null) => {
+    if (!nextGate) return;
+    if (nextGate.roundId > gateCounterRef.current) {
+      gateCounterRef.current = nextGate.roundId;
+    }
+    if (!gatesEqual(h2hGateRef.current, nextGate)) {
+      if (h2hGateRef.current?.roundId !== nextGate.roundId) {
+        setH2hGateAcceptPending(false);
+        setH2hGateError(null);
+      }
+      h2hGateRef.current = nextGate;
+      setH2hGate(nextGate);
+    }
   }, []);
 
   const triggerH2HGateProblem = useCallback(
@@ -620,17 +637,30 @@ export default function App() {
       ) {
         return;
       }
-      const baseRound = Math.max(gateCounterRef.current, existingGate?.roundId ?? 0);
+      if (gatePushInFlightRef.current !== null) {
+        return;
+      }
+      const baseRound = existingGate?.roundId ?? gateCounterRef.current;
       const nextRound = baseRound + 1;
       gateCounterRef.current = nextRound;
+      gatePushInFlightRef.current = nextRound;
       const q = pickNextQuestion(cur.topicId, askedQuestionsRef.current);
       askedQuestionsRef.current.add(q.id);
-      pushH2HGateRound(cur.roomCode, nextRound, mode, q.id).catch((err) => {
-        console.error('Failed to push H2H gate:', err);
-        gateCounterRef.current = baseRound;
-      });
+      pushH2HGateRound(cur.roomCode, nextRound, mode, q.id)
+        .then((pushed) => {
+          if (pushed) applyServerGate(pushed);
+        })
+        .catch((err) => {
+          console.error('Failed to push H2H gate:', err);
+          gateCounterRef.current = baseRound;
+        })
+        .finally(() => {
+          if (gatePushInFlightRef.current === nextRound) {
+            gatePushInFlightRef.current = null;
+          }
+        });
     },
-    []
+    [applyServerGate]
   );
 
   const handleH2HConnected = useCallback(
@@ -658,6 +688,7 @@ export default function App() {
       lastGuestInputSeqRef.current = 0;
       resolvedGateRoundRef.current = 0;
       gateCounterRef.current = room.gate?.roundId ?? 0;
+      gatePushInFlightRef.current = null;
       remoteP2InputRef.current = {
         moveX: 0,
         moveY: 0,
@@ -825,17 +856,7 @@ export default function App() {
           setH2hOpponentDisconnected(true);
         }
 
-        if (updated.gate.roundId > gateCounterRef.current) {
-          gateCounterRef.current = updated.gate.roundId;
-        }
-        if (!gatesEqual(h2hGateRef.current, updated.gate)) {
-          if (h2hGateRef.current?.roundId !== updated.gate.roundId) {
-            setH2hGateAcceptPending(false);
-            setH2hGateError(null);
-          }
-          h2hGateRef.current = updated.gate;
-          setH2hGate(updated.gate);
-        }
+        applyServerGate(updated.gate);
       };
 
       h2hUnsubRef.current?.();
@@ -855,7 +876,7 @@ export default function App() {
         triggerH2HGateProblem('warmup');
       }
     },
-    [applyMatchCompletion, triggerH2HGateProblem]
+    [applyMatchCompletion, applyServerGate, triggerH2HGateProblem]
   );
 
   const mergedH2HGate = useMemo(() => {
@@ -952,13 +973,7 @@ export default function App() {
           setH2hOpponentDisconnected(true);
           return;
         }
-        if (fresh.gate.roundId > gateCounterRef.current) {
-          gateCounterRef.current = fresh.gate.roundId;
-        }
-        if (!gatesEqual(h2hGateRef.current, fresh.gate)) {
-          h2hGateRef.current = fresh.gate;
-          setH2hGate(fresh.gate);
-        }
+        applyServerGate(fresh.gate);
         if (
           h2hSession.role === 'host' &&
           (fresh.gate.roundId === 0 || fresh.gate.mode === 'none')
@@ -968,7 +983,7 @@ export default function App() {
       } catch {
         // Ignore transient poll errors; next interval retries
       }
-    }, 2400);
+    }, 1500);
 
     return () => clearInterval(pollId);
   }, [
@@ -977,6 +992,7 @@ export default function App() {
     waitingForInitialH2HGate,
     h2hOpponentDisconnected,
     matchSummary,
+    applyServerGate,
     triggerH2HGateProblem,
   ]);
 
@@ -1911,11 +1927,17 @@ export default function App() {
                 });
               }
               try {
-                await respondH2HGate(h2hSession.roomCode, h2hSession.role, {
-                  done: true,
-                  correct,
-                  accepted: false,
-                });
+                const updatedGate = await respondH2HGate(
+                  h2hSession.roomCode,
+                  h2hSession.role,
+                  roundId,
+                  {
+                    done: true,
+                    correct,
+                    accepted: false,
+                  }
+                );
+                applyServerGate(updatedGate);
               } catch (err) {
                 console.error('Failed to submit H2H answer:', err);
               }
@@ -1925,11 +1947,17 @@ export default function App() {
               setH2hGateAcceptPending(true);
               setH2hGateError(null);
               try {
-                await respondH2HGate(h2hSession.roomCode, h2hSession.role, {
-                  done: true,
-                  correct,
-                  accepted: true,
-                });
+                const updatedGate = await respondH2HGate(
+                  h2hSession.roomCode,
+                  h2hSession.role,
+                  roundId,
+                  {
+                    done: true,
+                    correct,
+                    accepted: true,
+                  }
+                );
+                applyServerGate(updatedGate);
                 setH2hLocalGate({
                   roundId,
                   done: true,

@@ -2,6 +2,7 @@ import {
   doc,
   getDoc,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -181,15 +182,6 @@ export async function pushH2HIceCandidates(
   }
 }
 
-const gateWriteChains = new Map<string, Promise<unknown>>();
-
-function enqueueGateWrite<T>(roomCode: string, fn: () => Promise<T>): Promise<T> {
-  const prev = gateWriteChains.get(roomCode) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(fn);
-  gateWriteChains.set(roomCode, next);
-  return next;
-}
-
 async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -215,67 +207,97 @@ export async function pushH2HGateRound(
   roundId: number,
   mode: Exclude<H2HGateMode, 'none'>,
   questionId: string
-): Promise<void> {
+): Promise<H2HGateState | null> {
   const code = normalizeRoomCode(roomCode);
   const path = `h2h_rooms/${code}`;
   const ref = doc(db, 'h2h_rooms', code);
-  const gate: H2HGateState = {
-    roundId,
-    mode,
-    questionId: questionId.slice(0, 40),
-    hostDone: false,
-    hostCorrect: false,
-    hostAccepted: false,
-    guestDone: false,
-    guestCorrect: false,
-    guestAccepted: false,
-  };
 
-  return enqueueGateWrite(code, async () => {
-    try {
-      await withRetry(() =>
-        updateDoc(ref, {
+  try {
+    return await withRetry(() =>
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return null;
+        const data = snap.data() as H2HRoomDoc;
+        if (data.status === 'finished') return data.gate;
+
+        const existingGate = data.gate;
+        if (existingGate && existingGate.mode !== 'none' && existingGate.roundId >= roundId) {
+          return existingGate;
+        }
+
+        const nextRoundId = (existingGate?.roundId ?? 0) + 1;
+        const gate: H2HGateState = {
+          roundId: nextRoundId,
+          mode,
+          questionId: questionId.slice(0, 40),
+          hostDone: false,
+          hostCorrect: false,
+          hostAccepted: false,
+          guestDone: false,
+          guestCorrect: false,
+          guestAccepted: false,
+        };
+
+        tx.update(ref, {
           gate,
           updatedAt: serverTimestamp(),
-        })
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
-    }
-  });
+        });
+        return gate;
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
 }
 
 export async function respondH2HGate(
   roomCode: string,
   role: H2HRole,
+  expectedRoundId: number,
   update: { done: boolean; correct: boolean; accepted: boolean }
-): Promise<void> {
+): Promise<H2HGateState | null> {
   const code = normalizeRoomCode(roomCode);
   const path = `h2h_rooms/${code}`;
   const ref = doc(db, 'h2h_rooms', code);
 
-  const payload =
-    role === 'host'
-      ? {
-          'gate.hostDone': update.done,
-          'gate.hostCorrect': update.correct,
-          'gate.hostAccepted': update.accepted,
-          updatedAt: serverTimestamp(),
-        }
-      : {
-          'gate.guestDone': update.done,
-          'gate.guestCorrect': update.correct,
-          'gate.guestAccepted': update.accepted,
-          updatedAt: serverTimestamp(),
-        };
+  try {
+    return await withRetry(() =>
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return null;
+        const data = snap.data() as H2HRoomDoc;
+        if (data.status === 'finished') return data.gate;
 
-  return enqueueGateWrite(code, async () => {
-    try {
-      await withRetry(() => updateDoc(ref, payload));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
-    }
-  });
+        const existingGate = data.gate;
+        if (!existingGate || existingGate.roundId !== expectedRoundId) {
+          return existingGate ?? null;
+        }
+
+        const nextGate: H2HGateState =
+          role === 'host'
+            ? {
+                ...existingGate,
+                hostDone: existingGate.hostDone || update.done,
+                hostCorrect: existingGate.hostDone ? existingGate.hostCorrect : update.correct,
+                hostAccepted: existingGate.hostAccepted || update.accepted,
+              }
+            : {
+                ...existingGate,
+                guestDone: existingGate.guestDone || update.done,
+                guestCorrect: existingGate.guestDone ? existingGate.guestCorrect : update.correct,
+                guestAccepted: existingGate.guestAccepted || update.accepted,
+              };
+
+        tx.update(ref, {
+          gate: nextGate,
+          updatedAt: serverTimestamp(),
+        });
+        return nextGate;
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
 }
 
 export async function enableH2HRelay(roomCode: string): Promise<void> {
