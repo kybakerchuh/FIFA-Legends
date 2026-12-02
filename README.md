@@ -22,11 +22,11 @@ npm run dev
 ```
 
 ## Controls (Chromebook / Keyboard / Controller / Transparent Pad)
-- **Move**: `WASD` or `Arrow Keys` / Left Stick / Transparent Virtual Stick
-- **Pass / Switch Defender**: `Space`, `J`, or `Z` (`A` / Cross on gamepad)
-- **Through Pass**: `L`, `Q`, `I`, or `V` (`Y` / Triangle on gamepad)
-- **Shoot (Timed Finishing Green Zone) / Tackle**: Hold & Release `K`, `X`, or `Enter` (`X` / `B` on gamepad)
-- **Skill Move (Step-Over Burst)**: `C`, `M`, or `B` (`RB` / `R1` on gamepad)
-- **Switch Player**: `U`, `R`, `O`, or `Tab` (`LB` / `L1` on gamepad)
-- **Sprint**: `Shift` (`RT` / `LT` on gamepad)
-- **OST Power Play**: `E` when charge hits 100% (`P` or `Esc` to Pause)
+- **Move**: `WASD` (WASD mode) or `Arrow Keys` (Arrows mode) / Left Stick / Transparent Virtual Stick
+- **Turbo**: `Shift` (`RT` / `LT` on gamepad)
+- **Pass / Switch Defender**: `E` (`A` / Cross on gamepad)
+- **Shoot (Timed Finishing Green Zone) / Tackle**: Hold & Release `Spacebar` (`X` / `B` on gamepad)
+- **Skill Move (Step-Over Burst)**: `S` in Arrow Keys mode, `C` in WASD mode (`RB` / `R1` on gamepad)
+- **Thru (Through Pass)**: `Q` (`Y` / Triangle on gamepad)
+- **Switch Player**: `Tab` (`LB` / `L1` on gamepad)
+- **OST Power Play**: `T` when charge hits 100% (`Esc` to Pause)

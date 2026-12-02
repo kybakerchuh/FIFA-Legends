@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Gamepad2, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX, Zap } from 'lucide-react';
+import { Gamepad2, Keyboard, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import {
   BallEntity,
@@ -86,6 +86,10 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0)
   );
   const [manualPause, setManualPause] = useState(false);
+  const [keyPreset, setKeyPreset] = useState<'wasd' | 'arrows'>('wasd');
+  const keyPresetRef = useRef<'wasd' | 'arrows'>('wasd');
+  keyPresetRef.current = keyPreset;
+  const [showControlsGuide, setShowControlsGuide] = useState(false);
 
   // Touch & Keyboard refs
   const keysRef = useRef<Set<string>>(new Set());
@@ -170,10 +174,19 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         e.preventDefault();
       }
       keysRef.current.add(e.code);
-      if (e.code === 'KeyE' && engine.stats.ostPowerCharge >= 100 && !pausedRef.current) {
+      if (config.controlMode === 'solo' || config.controlMode === 'online') {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && keyPresetRef.current !== 'arrows') {
+          keyPresetRef.current = 'arrows';
+          setKeyPreset('arrows');
+        } else if (['KeyW', 'KeyA', 'KeyD'].includes(e.code) && keyPresetRef.current !== 'wasd') {
+          keyPresetRef.current = 'wasd';
+          setKeyPreset('wasd');
+        }
+      }
+      if (e.code === 'KeyT' && engine.stats.ostPowerCharge >= 100 && !pausedRef.current) {
         onTriggerOstPowerPlay();
       }
-      if ((e.code === 'Escape' || e.code === 'KeyP') && config.competitionMode !== 'h2h') {
+      if (e.code === 'Escape' && config.competitionMode !== 'h2h') {
         setManualPause((p) => !p);
       }
     };
@@ -216,11 +229,19 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       let mx = 0;
       let my = 0;
       const singlePlayer = config.controlMode === 'solo' || config.controlMode === 'online';
+      const useArrows = singlePlayer && keyPresetRef.current === 'arrows';
 
-      if (k.has('KeyA') || (singlePlayer && k.has('ArrowLeft'))) mx -= 1;
-      if (k.has('KeyD') || (singlePlayer && k.has('ArrowRight'))) mx += 1;
-      if (k.has('KeyW') || (singlePlayer && k.has('ArrowUp'))) my -= 1;
-      if (k.has('KeyS') || (singlePlayer && k.has('ArrowDown'))) my += 1;
+      if (useArrows) {
+        if (k.has('ArrowLeft')) mx -= 1;
+        if (k.has('ArrowRight')) mx += 1;
+        if (k.has('ArrowUp')) my -= 1;
+        if (k.has('ArrowDown')) my += 1;
+      } else {
+        if (k.has('KeyA')) mx -= 1;
+        if (k.has('KeyD')) mx += 1;
+        if (k.has('KeyW')) my -= 1;
+        if (k.has('KeyS')) my += 1;
+      }
 
       if (touchStickRef.current.active) {
         mx += touchStickRef.current.x;
@@ -264,46 +285,14 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         moveX: Math.max(-1, Math.min(1, mx)),
         moveY: Math.max(-1, Math.min(1, my)),
         sprint: k.has('ShiftLeft') || (singlePlayer && k.has('ShiftRight')) || tb.sprint || gpSprint,
-        passPressed:
-          justPressed('KeyJ') ||
-          justPressed('KeyF') ||
-          (singlePlayer && (justPressed('Space') || justPressed('KeyZ'))) ||
-          tb.pass ||
-          gpPass,
-        throughPressed:
-          justPressed('KeyL') ||
-          justPressed('KeyQ') ||
-          justPressed('KeyH') ||
-          (singlePlayer && (justPressed('KeyV') || justPressed('KeyI'))) ||
-          tb.through ||
-          gpThrough,
-        shootHeld:
-          k.has('KeyK') ||
-          k.has('KeyG') ||
-          (singlePlayer && (k.has('Enter') || k.has('KeyX'))) ||
-          tb.shoot ||
-          gpShootHeld,
-        shootReleased:
-          justReleased('KeyK') ||
-          justReleased('KeyG') ||
-          (singlePlayer && (justReleased('Enter') || justReleased('KeyX'))) ||
-          tbShootRel ||
-          gpShootRel,
-        switchPressed:
-          justPressed('KeyU') ||
-          justPressed('Tab') ||
-          (singlePlayer && (justPressed('KeyR') || justPressed('KeyO'))) ||
-          tb.switchBtn ||
-          gpSwitch,
-        tacklePressed:
-          justPressed('KeyK') ||
-          justPressed('KeyG') ||
-          (singlePlayer && (justPressed('Enter') || justPressed('KeyX'))) ||
-          tbShootRel ||
-          gpShootRel,
+        passPressed: justPressed('KeyE') || tb.pass || gpPass,
+        throughPressed: justPressed('KeyQ') || tb.through || gpThrough,
+        shootHeld: k.has('Space') || tb.shoot || gpShootHeld,
+        shootReleased: justReleased('Space') || tbShootRel || gpShootRel,
+        switchPressed: justPressed('Tab') || tb.switchBtn || gpSwitch,
+        tacklePressed: justPressed('Space') || tbShootRel || gpShootRel,
         skillPressed:
-          justPressed('KeyC') ||
-          (singlePlayer && (justPressed('KeyM') || justPressed('KeyB'))) ||
+          (useArrows ? justPressed('KeyS') : justPressed('KeyC')) ||
           tb.skill ||
           gpSkill,
       };
@@ -470,6 +459,18 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           >
             {showTouchControls ? 'Hide Pad' : 'On-Screen Pad'}
           </button>
+          <button
+            type="button"
+            onClick={() => setShowControlsGuide((v) => !v)}
+            className={`font-menu inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border font-bold backdrop-blur-xs transition-colors ${
+              showControlsGuide
+                ? 'bg-amber-400/25 border-amber-400 text-amber-200'
+                : 'bg-indigo-800/50 hover:bg-indigo-700/70 border-indigo-500/50 text-white'
+            }`}
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Keys</span>
+          </button>
           {onToggleFullscreen && (
             <button
               type="button"
@@ -540,10 +541,10 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           >
             <Zap className="w-3.5 h-3.5" />
             {hud.boostTimer > 0
-              ? `OST BOOST ${Math.ceil(hud.boostTimer)}s`
+              ? `POWER PLAY ${Math.ceil(hud.boostTimer)}s`
               : hud.ostCharge >= 100
-              ? 'OST POWER PLAY (E)'
-              : `BOOST ${hud.ostCharge}%`}
+              ? 'OST POWER PLAY (T)'
+              : `POWER PLAY ${hud.ostCharge}%`}
           </button>
           <button
             type="button"
@@ -614,16 +615,116 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
               >
                 Resume Match
               </button>
-              <button
-                type="button"
-                onClick={onExitMatch}
-                className="font-menu px-5 py-2.5 rounded-xl bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-white font-bold text-sm transition-colors"
-              >
-                Exit to Hub
-              </button>
+                <button
+                  type="button"
+                  onClick={onExitMatch}
+                  className="font-menu px-5 py-2.5 rounded-xl bg-indigo-800 hover:bg-indigo-700 border border-indigo-600/60 text-white font-bold text-sm transition-colors"
+                >
+                  Exit to Hub
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+
+          {/* Chromebook & Keyboard Controls Guide Overlay */}
+          {showControlsGuide && !paused && !h2hOpponentDisconnected && (
+            <div className="absolute inset-0 z-20 bg-[#070b1a]/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+              <div className="w-full max-w-2xl rounded-2xl bg-[#111c42]/95 border border-cyan-400/50 p-4 sm:p-5 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Keyboard className="w-5 h-5 text-cyan-300" />
+                    <h3 className="font-menu text-lg sm:text-xl font-black text-amber-300">
+                      Chromebook &amp; Keyboard Controls
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowControlsGuide(false)}
+                    className="p-1.5 rounded-lg bg-indigo-800/70 hover:bg-indigo-700 text-white"
+                    aria-label="Close Controls Guide"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {config.controlMode === 'solo' || config.controlMode === 'online' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-xl bg-[#0b1332]/90 border border-cyan-400/40 p-3 space-y-2">
+                      <div className="font-menu text-cyan-300 font-bold text-sm">
+                        WASD Controls
+                      </div>
+                      <div className="grid grid-cols-2 gap-y-1.5 gap-x-2">
+                        <span className="text-indigo-200">Move</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-indigo-500/60 font-mono text-white font-bold">W A S D</kbd>
+                        <span className="text-amber-300 font-semibold">Turbo</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-amber-400/50 font-mono text-white font-bold">Shift</kbd>
+                        <span className="text-emerald-300 font-semibold">Pass / Switch</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-emerald-400/50 font-mono text-white font-bold">E</kbd>
+                        <span className="text-rose-300 font-semibold">Shoot / Tackle</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-rose-400/50 font-mono text-white font-bold">Space</kbd>
+                        <span className="text-fuchsia-300 font-semibold">Skill (S moves down)</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-fuchsia-400/50 font-mono text-white font-bold">C</kbd>
+                        <span className="text-cyan-300 font-semibold">Thru</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-cyan-400/50 font-mono text-white font-bold">Q</kbd>
+                        <span className="text-indigo-200">Switch Player</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-indigo-500/60 font-mono text-white font-bold">Tab</kbd>
+                        <span className="text-amber-300 font-semibold">OST Power Play</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-amber-400/50 font-mono text-white font-bold">T</kbd>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#0b1332]/90 border border-indigo-600/50 p-3 space-y-2">
+                      <div className="font-menu text-amber-300 font-bold text-sm">
+                        Arrow Keys Controls
+                      </div>
+                      <div className="grid grid-cols-2 gap-y-1.5 gap-x-2">
+                        <span className="text-indigo-200">Move</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-indigo-500/60 font-mono text-white font-bold">↑ ↓ ← →</kbd>
+                        <span className="text-amber-300 font-semibold">Turbo</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-amber-400/50 font-mono text-white font-bold">Shift</kbd>
+                        <span className="text-emerald-300 font-semibold">Pass / Switch</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-emerald-400/50 font-mono text-white font-bold">E</kbd>
+                        <span className="text-rose-300 font-semibold">Shoot / Tackle</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-rose-400/50 font-mono text-white font-bold">Space</kbd>
+                        <span className="text-fuchsia-300 font-semibold">Skill</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-fuchsia-400/50 font-mono text-white font-bold">S</kbd>
+                        <span className="text-cyan-300 font-semibold">Thru</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-cyan-400/50 font-mono text-white font-bold">Q</kbd>
+                        <span className="text-indigo-200">Switch Player</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-indigo-500/60 font-mono text-white font-bold">Tab</kbd>
+                        <span className="text-amber-300 font-semibold">OST Power Play</span>
+                        <kbd className="justify-self-end px-2 py-0.5 rounded bg-indigo-900 border border-amber-400/50 font-mono text-white font-bold">T</kbd>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-xl bg-[#0b1332]/90 border border-cyan-400/40 p-3 space-y-1.5">
+                      <div className="font-menu text-cyan-300 font-bold text-sm">Player 1 (Left Side)</div>
+                      <p className="text-indigo-100">Move: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">WASD</kbd> · Turbo: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">LShift</kbd></p>
+                      <p className="text-indigo-100">Pass: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">E</kbd> · Shoot: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">Space</kbd> · Thru: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">Q</kbd> · Skill: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">C</kbd></p>
+                    </div>
+                    <div className="rounded-xl bg-[#0b1332]/90 border border-amber-400/40 p-3 space-y-1.5">
+                      <div className="font-menu text-amber-300 font-bold text-sm">Player 2 (Right Side)</div>
+                      <p className="text-indigo-100">Move: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">Arrows</kbd> · Turbo: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">RShift</kbd></p>
+                      <p className="text-indigo-100">Pass: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">,</kbd> · Shoot: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">.</kbd> · Thru: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">/</kbd> · Skill: <kbd className="px-1.5 py-0.5 rounded bg-indigo-900 font-mono">M</kbd></p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-200 pt-1">
+                  <span>Tip: Hold Shoot into the green zone for a Timed Shot! Touchscreen &amp; gamepads also work automatically.</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowControlsGuide(false)}
+                    className="font-menu px-4 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-indigo-950 font-extrabold text-xs"
+                  >
+                    Got It
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
         {/* Transparent On-Screen Controls Overlay (Touchscreen & Trackpad Friendly) */}
         {showTouchControls && !paused && !manualPause && (
@@ -694,7 +795,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
                   onPointerCancel={() => { touchBtnsRef.current.sprint = false; }}
                   className="font-menu w-14 h-11 rounded-xl bg-transparent hover:bg-white/10 border-2 border-amber-300/60 text-amber-200/95 font-bold text-xs active:scale-95 transition-transform drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] touch-none"
                 >
-                  SPRINT
+                  TURBO
                 </button>
               </div>
               <div className="flex gap-2">
@@ -728,21 +829,138 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         </div>
       </div>
 
-      {/* Controls Bar */}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-indigo-200/80 px-1 shrink-0">
-        <div>
-          {config.controlMode === 'solo' || config.controlMode === 'online' ? (
+      {/* Scannable Chromebook Keycap Controls Bar */}
+      <div className="mt-2 rounded-xl bg-[#0a1128]/90 border border-indigo-700/70 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        {config.controlMode === 'solo' || config.controlMode === 'online' ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {/* Layout preset toggle (both always work, toggle shows preferred keys clearly) */}
+            <div className="inline-flex rounded-lg bg-[#0d1530] border border-indigo-600/60 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setKeyPreset('wasd')}
+                className={`font-menu px-2 py-0.5 rounded-md font-bold transition-colors ${
+                  keyPreset === 'wasd' ? 'bg-cyan-400 text-indigo-950' : 'text-indigo-200 hover:text-white'
+                }`}
+              >
+                WASD
+              </button>
+              <button
+                type="button"
+                onClick={() => setKeyPreset('arrows')}
+                className={`font-menu px-2 py-0.5 rounded-md font-bold transition-colors ${
+                  keyPreset === 'arrows' ? 'bg-cyan-400 text-indigo-950' : 'text-indigo-200 hover:text-white'
+                }`}
+              >
+                Arrows
+              </button>
+            </div>
+
+            {keyPreset === 'wasd' ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs">
+                <span className="inline-flex items-center gap-1 text-indigo-100">
+                  <span className="text-indigo-300 font-semibold">Move</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-indigo-500/70 font-mono font-bold text-white">WASD</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-amber-300 font-semibold">Turbo</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-amber-400/60 font-mono font-bold text-white">Shift</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-emerald-300 font-semibold">Pass</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-emerald-400/60 font-mono font-bold text-white">E</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-rose-300 font-semibold">Shoot</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-rose-400/60 font-mono font-bold text-white">Space</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-fuchsia-300 font-semibold">Skill</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-fuchsia-400/60 font-mono font-bold text-white">C</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-cyan-300 font-semibold">Thru</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-cyan-400/60 font-mono font-bold text-white">Q</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-indigo-300 font-semibold">Switch</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-indigo-500/70 font-mono font-bold text-white">Tab</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-amber-300 font-semibold">Power Play</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-amber-400/60 font-mono font-bold text-white">T</kbd>
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs">
+                <span className="inline-flex items-center gap-1 text-indigo-100">
+                  <span className="text-indigo-300 font-semibold">Move</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-indigo-500/70 font-mono font-bold text-white">↑↓←→</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-amber-300 font-semibold">Turbo</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-amber-400/60 font-mono font-bold text-white">Shift</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-emerald-300 font-semibold">Pass</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-emerald-400/60 font-mono font-bold text-white">E</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-rose-300 font-semibold">Shoot</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-rose-400/60 font-mono font-bold text-white">Space</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-fuchsia-300 font-semibold">Skill</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-fuchsia-400/60 font-mono font-bold text-white">S</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-cyan-300 font-semibold">Thru</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-cyan-400/60 font-mono font-bold text-white">Q</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-indigo-300 font-semibold">Switch</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-indigo-500/70 font-mono font-bold text-white">Tab</kbd>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="text-amber-300 font-semibold">Power Play</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[#14204a] border border-amber-400/60 font-mono font-bold text-white">T</kbd>
+                </span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-indigo-100">
             <span>
-              Chromebook / Keyboard: Move WASD or Arrows · Pass Space / J / Z · Shoot (Green Zone) K / X / Enter · Thru L / Q / V · Skill C / M · Switch U / Tab · Sprint Shift · Power Play E
+              <strong className="text-cyan-300">P1:</strong>{' '}
+              <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-indigo-500/70 font-mono">WASD</kbd>{' '}
+              Turbo <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-amber-400/60 font-mono">LShift</kbd>{' '}
+              Pass <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-emerald-400/60 font-mono">E</kbd>{' '}
+              Shoot <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-rose-400/60 font-mono">Space</kbd>{' '}
+              Thru <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-cyan-400/60 font-mono">Q</kbd>{' '}
+              Skill <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-fuchsia-400/60 font-mono">C</kbd>
             </span>
-          ) : (
             <span>
-              P1: WASD + F (Pass) / G (Shoot) / H (Thru) / C (Skill) / LShift · P2: Arrows + , (Pass) / . (Shoot) / / (Thru) / M (Skill) / RShift
+              <strong className="text-amber-300">P2:</strong>{' '}
+              <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-indigo-500/70 font-mono">Arrows</kbd>{' '}
+              Turbo <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-amber-400/60 font-mono">RShift</kbd>{' '}
+              Pass <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-emerald-400/60 font-mono">,</kbd>{' '}
+              Shoot <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-rose-400/60 font-mono">.</kbd>{' '}
+              Thru <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-cyan-400/60 font-mono">/</kbd>{' '}
+              Skill <kbd className="px-1 py-0.5 rounded bg-[#14204a] border border-fuchsia-400/60 font-mono">M</kbd>
             </span>
-          )}
-        </div>
-        <div className="font-mono tabular-nums text-cyan-300">
-          OST Correct: {ostSessionStats.correct} · Incorrect: {ostSessionStats.incorrect}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2.5 ml-auto">
+          <button
+            type="button"
+            onClick={() => setShowControlsGuide((v) => !v)}
+            className="font-menu text-[11px] font-bold px-2 py-0.5 rounded-md bg-indigo-800/70 hover:bg-indigo-700 border border-indigo-500/60 text-cyan-200 transition-colors"
+          >
+            All Keys
+          </button>
+          <div className="font-mono tabular-nums text-[11px] text-cyan-300 font-semibold">
+            OST: {ostSessionStats.correct}✓ · {ostSessionStats.incorrect}✗
+          </div>
         </div>
       </div>
     </div>
