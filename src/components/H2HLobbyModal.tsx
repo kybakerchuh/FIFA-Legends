@@ -124,7 +124,13 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
 
     setStatusMsg('Switching to Cloud Relay for school Wi-Fi compatibility...');
     if (!alreadyEnabled) {
-      await enableH2HRelay(code);
+      const enabled = await enableH2HRelay(code);
+      if (!enabled && latestRoomRef.current?.status !== 'relay') {
+        activatingRelayRef.current = false;
+        setStage('error');
+        setStatusMsg('Could not switch room to Cloud Relay. Please close and retry.');
+        return;
+      }
     }
 
     const latest = latestRoomRef.current;

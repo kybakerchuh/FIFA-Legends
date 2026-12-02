@@ -490,7 +490,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 85;
+    const minIntervalMs = 130;
     const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
 
     if (waitMs === 0) {

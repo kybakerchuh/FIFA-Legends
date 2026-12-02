@@ -300,17 +300,28 @@ export async function respondH2HGate(
   }
 }
 
-export async function enableH2HRelay(roomCode: string): Promise<void> {
+export async function enableH2HRelay(roomCode: string): Promise<boolean> {
   const code = normalizeRoomCode(roomCode);
-  if (!isValidRoomCodeFormat(code)) return;
+  if (!isValidRoomCodeFormat(code)) return false;
   const ref = doc(db, 'h2h_rooms', code);
   try {
-    await updateDoc(ref, {
-      status: 'relay',
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Ignore if already in relay or finished
+    return await withRetry(() =>
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return false;
+        const data = snap.data() as H2HRoomDoc;
+        if (data.status === 'relay') return true;
+        if (data.status !== 'ready') return false;
+        tx.update(ref, {
+          status: 'relay',
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      })
+    );
+  } catch (err) {
+    console.warn('Enable H2H relay failed:', err);
+    return false;
   }
 }
 
@@ -326,8 +337,11 @@ export async function pushHostRelayPacket(
       hostRelay: packet,
       updatedAt: serverTimestamp(),
     });
-  } catch {
-    // Ignore transient write errors if match finished
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes('permission-denied')) {
+      console.warn('Host relay write denied:', err);
+    }
   }
 }
 
@@ -343,8 +357,11 @@ export async function pushGuestRelayPacket(
       guestRelay: packet,
       updatedAt: serverTimestamp(),
     });
-  } catch {
-    // Ignore transient write errors if match finished
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes('permission-denied')) {
+      console.warn('Guest relay write denied:', err);
+    }
   }
 }
 

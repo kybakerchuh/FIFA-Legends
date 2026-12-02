@@ -38,8 +38,18 @@ interface PitchCanvasProps {
   remoteP2InputRef?: React.MutableRefObject<InputState>;
   remoteSnapshotRef?: React.MutableRefObject<H2HSnapshot | null>;
   h2hOpponentDisconnected?: boolean;
+  h2hSyncMessage?: string | null;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+}
+
+function readGamepadsSafe(): (Gamepad | null)[] {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return [];
+    return Array.from(navigator.getGamepads() ?? []);
+  } catch {
+    return [];
+  }
 }
 
 export const PitchCanvas: React.FC<PitchCanvasProps> = ({
@@ -59,6 +69,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
   remoteP2InputRef,
   remoteSnapshotRef,
   h2hOpponentDisconnected,
+  h2hSyncMessage = null,
   isFullscreen = false,
   onToggleFullscreen,
 }) => {
@@ -215,8 +226,8 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       touchBtnsRef.current.shoot = false;
     };
     const handleGamepad = () => {
-      const gps = navigator.getGamepads ? navigator.getGamepads() : [];
-      setGamepadConnected(Array.from(gps).some((g) => Boolean(g && g.connected)));
+      const gps = readGamepadsSafe();
+      setGamepadConnected(gps.some((g) => Boolean(g && g.connected)));
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -236,6 +247,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     let lastSentMoveY = 0;
     let lastSentSprint = false;
     let lastSentShootHeld = false;
+    let lastSentWasRelay = false;
     let lastHostPhase = engine.stats.phase;
     let lastHostOwner = engine.ball.ownerId;
     let prevGpButtons: boolean[] = [];
@@ -276,8 +288,8 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       let gpSwitch = false;
       let gpSkill = false;
 
-      const gps = navigator.getGamepads ? navigator.getGamepads() : [];
-      const gp = Array.from(gps).find((g) => g && g.connected);
+      const gps = readGamepadsSafe();
+      const gp = gps.find((g) => g && g.connected);
       if (gp) {
         const ax = gp.axes[0] ?? 0;
         const ay = gp.axes[1] ?? 0;
@@ -349,12 +361,13 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     };
 
     const loop = (now: number) => {
-      const dt = (now - lastTime) / 1000;
+      const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
       lastTime = now;
       netSyncTimer += dt;
 
       const activeRtc = rtcClientRef.current;
-      const minSyncGap = activeRtc?.isRelayMode() ? 0.085 : 0.022;
+      const isRelay = Boolean(activeRtc?.isRelayMode());
+      const minSyncGap = isRelay ? 0.135 : 0.022;
 
       if (h2hRole === 'guest') {
         let latestP1: InputState = {
@@ -384,6 +397,10 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             Math.abs(p1.moveY - lastSentMoveY) > 0.04 ||
             p1.sprint !== lastSentSprint ||
             p1.shootHeld !== lastSentShootHeld;
+          const hasActiveMotion =
+            Math.hypot(p1.moveX, p1.moveY) > 0.05 || p1.sprint || p1.shootHeld;
+          const changeMinGap = isRelay ? 0.08 : 0.016;
+          const heartbeatGap = isRelay ? (hasActiveMotion ? 0.18 : 0.95) : minSyncGap;
 
           if (activeRtc?.isOpen()) {
             if (hasDiscreteEvent) {
@@ -393,7 +410,10 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
               lastSentSprint = p1.sprint;
               lastSentShootHeld = p1.shootHeld;
               activeRtc.send({ type: 'input', input: p1, seq: ++inputSeq });
-            } else if ((continuousChanged && netSyncTimer >= 0.016) || netSyncTimer >= minSyncGap) {
+            } else if (
+              (continuousChanged && netSyncTimer >= changeMinGap) ||
+              netSyncTimer >= heartbeatGap
+            ) {
               netSyncTimer = 0;
               lastSentMoveX = p1.moveX;
               lastSentMoveY = p1.moveY;
@@ -425,14 +445,20 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         if (h2hRole === 'host' && activeRtc?.isOpen()) {
           const phaseChanged = engine.stats.phase !== lastHostPhase;
           const ownerChanged = engine.ball.ownerId !== lastHostOwner;
+          const modeSwitchedToRelay = isRelay && !lastSentWasRelay;
           const suppressPausedRelay =
             pausedRef.current &&
-            activeRtc.isRelayMode() &&
+            isRelay &&
             snapshotSeq > 0 &&
+            !modeSwitchedToRelay &&
             !phaseChanged &&
             !ownerChanged;
-          if (!suppressPausedRelay && (netSyncTimer >= minSyncGap || phaseChanged || ownerChanged)) {
+          if (
+            !suppressPausedRelay &&
+            (modeSwitchedToRelay || netSyncTimer >= minSyncGap || phaseChanged || ownerChanged)
+          ) {
             netSyncTimer = 0;
+            lastSentWasRelay = isRelay;
             lastHostPhase = engine.stats.phase;
             lastHostOwner = engine.ball.ownerId;
             const snap = engine.exportSnapshot(++snapshotSeq);
@@ -672,6 +698,20 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             >
               Exit to Hub
             </button>
+          </div>
+        )}
+
+        {/* H2H Sync Status Overlay */}
+        {h2hSyncMessage && !h2hOpponentDisconnected && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+            <div className="bg-[#0b1332]/90 border border-cyan-400/60 px-6 py-3.5 rounded-2xl text-center shadow-2xl">
+              <div className="font-menu text-base sm:text-lg font-extrabold text-cyan-200">
+                {h2hSyncMessage}
+              </div>
+              <div className="text-xs text-indigo-200 mt-1">
+                Match will begin automatically as soon as both devices sync.
+              </div>
+            </div>
           </div>
         )}
 

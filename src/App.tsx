@@ -41,6 +41,7 @@ import {
   subscribeLeaderboard,
 } from './firebase/firebase';
 import {
+  enableH2HRelay,
   finishH2HRoom,
   getH2HRoom,
   pushH2HGateRound,
@@ -171,6 +172,7 @@ export default function App() {
   const [h2hGateAcceptPending, setH2hGateAcceptPending] = useState(false);
   const [h2hGateError, setH2hGateError] = useState<string | null>(null);
   const [h2hOpponentDisconnected, setH2hOpponentDisconnected] = useState(false);
+  const [h2hGuestLiveSync, setH2hGuestLiveSync] = useState(false);
 
   const remoteP2InputRef = useRef<InputState>({
     moveX: 0,
@@ -595,6 +597,7 @@ export default function App() {
     setH2hGateAcceptPending(false);
     setH2hGateError(null);
     setH2hOpponentDisconnected(false);
+    setH2hGuestLiveSync(false);
     remoteSnapshotRef.current = null;
     lastSnapshotSeqRef.current = 0;
     lastGuestInputSeqRef.current = 0;
@@ -683,6 +686,7 @@ export default function App() {
       setH2hPeerGate(null);
       setH2hGateAcceptPending(false);
       setH2hGateError(null);
+      setH2hGuestLiveSync(false);
       remoteSnapshotRef.current = null;
       lastSnapshotSeqRef.current = 0;
       lastGuestInputSeqRef.current = 0;
@@ -770,6 +774,13 @@ export default function App() {
               if (msg.snapshot.seq > lastSnapshotSeqRef.current) {
                 lastSnapshotSeqRef.current = msg.snapshot.seq;
                 remoteSnapshotRef.current = msg.snapshot;
+                if (
+                  msg.snapshot.seq > 1 ||
+                  msg.snapshot.stats.phase !== 'kickoff' ||
+                  msg.snapshot.stats.clockSec > 0
+                ) {
+                  setH2hGuestLiveSync(true);
+                }
               }
             } else if (msg.type === 'gate_ack' && msg.role !== role) {
               setH2hPeerGate((prev) => {
@@ -844,7 +855,8 @@ export default function App() {
           const oldClient = activeClient;
           const relay = new FirestoreRelayClient(room.roomCode, role);
           attachLinkCallbacks(relay);
-          const nextSession = { ...sessionObj, rtcClient: relay };
+          const baseSession = h2hSessionRef.current ?? sessionObj;
+          const nextSession = { ...baseSession, rtcClient: relay };
           h2hSessionRef.current = nextSession;
           setH2hSession(nextSession);
           oldClient.close();
@@ -994,6 +1006,44 @@ export default function App() {
     matchSummary,
     applyServerGate,
     triggerH2HGateProblem,
+  ]);
+
+  // Live P2P watchdog: if WebRTC stops delivering packets after unpausing, auto-upgrade to Cloud Relay
+  useEffect(() => {
+    if (
+      !h2hSession ||
+      h2hSession.rtcClient.isRelayMode() ||
+      activeH2HGate ||
+      waitingForInitialH2HGate ||
+      h2hOpponentDisconnected ||
+      matchSummary
+    ) {
+      return;
+    }
+
+    const startSnapSeq = lastSnapshotSeqRef.current;
+    const startGuestSeq = lastGuestInputSeqRef.current;
+    const delayMs = h2hSession.role === 'guest' ? 2400 : 3200;
+
+    const timer = window.setTimeout(() => {
+      const cur = h2hSessionRef.current;
+      if (!cur || cur.rtcClient.isRelayMode()) return;
+      const stalled =
+        cur.role === 'guest'
+          ? lastSnapshotSeqRef.current <= startSnapSeq
+          : lastGuestInputSeqRef.current <= startGuestSeq;
+      if (stalled) {
+        void enableH2HRelay(cur.roomCode);
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [
+    h2hSession,
+    activeH2HGate,
+    waitingForInitialH2HGate,
+    h2hOpponentDisconnected,
+    matchSummary,
   ]);
 
   const fullscreenMatchActive = Boolean(isFullscreen && activeMatch);
@@ -1152,6 +1202,16 @@ export default function App() {
             remoteP2InputRef={remoteP2InputRef}
             remoteSnapshotRef={remoteSnapshotRef}
             h2hOpponentDisconnected={h2hOpponentDisconnected}
+            h2hSyncMessage={
+              waitingForInitialH2HGate
+                ? 'Preparing Kickoff OST Question...'
+                : h2hSession?.role === 'guest' &&
+                  !activeH2HGate &&
+                  !waitingForInitialH2HGate &&
+                  !h2hGuestLiveSync
+                ? 'Syncing live pitch with host...'
+                : null
+            }
             isFullscreen={isFullscreen}
             onToggleFullscreen={toggleFullscreen}
             onTriggerOstPowerPlay={() => {
