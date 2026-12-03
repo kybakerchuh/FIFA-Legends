@@ -290,7 +290,7 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
           answerAppliedRef.current = true;
           setStage('connecting');
           setStatusMsg(`${updated.guestName || 'Opponent'} joined! Connecting live pitch...`);
-          startRelayFallbackTimer('host', code, 4500);
+          startRelayFallbackTimer('host', code, 1800);
           try {
             await rtc.applyGuestAnswer(updated.answerSdp);
           } catch {
@@ -420,7 +420,7 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
 
       setStage('connecting');
       setStatusMsg(`Connected to ${existing.hostName}'s room! Joining live pitch...`);
-      startRelayFallbackTimer('guest', code, 6500);
+      startRelayFallbackTimer('guest', code, 2600);
 
       const handleGuestRoomUpdate = async (updated: H2HRoomDoc) => {
         if (!updated || handedOffRef.current) return;

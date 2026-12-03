@@ -991,10 +991,10 @@ export class FootballEngine {
           const push = (minDist - dist) * 0.5;
           const nx = dx / dist;
           const ny = dy / dist;
-          a.x -= nx * push;
-          a.y -= ny * push;
-          b.x += nx * push;
-          b.y += ny * push;
+          a.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, a.x - nx * push));
+          a.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, a.y - ny * push));
+          b.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, b.x + nx * push));
+          b.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, b.y + ny * push));
 
           // Check tackle dispossession
           if (a.tackleTimer > 0 && this.ball.ownerId === b.id && a.team !== b.team) {
@@ -1397,23 +1397,24 @@ export class FootballEngine {
       this.stats.clockSec = Math.min(this.opts.halfDurationSec, this.stats.clockSec + dt);
     }
 
-    // Advance snapshot age for smooth damped dead-reckoning between relay/P2P packets
+    // Advance snapshot age for bounded dead-reckoning between packets
     if (!isPaused) {
       this.remoteSnapAge = Math.min(0.65, this.remoteSnapAge + dt);
     }
-    const canDeadReckon = !isPaused && this.remoteSnapAge < 0.62;
-    const staleDamp = this.remoteSnapAge > 0.22 ? Math.pow(0.32, dt) : 1;
+    const canDeadReckonRemote = !isPaused && this.remoteSnapAge < 0.26;
+    const canDeadReckonBall = !isPaused && this.remoteSnapAge < 0.45;
+    const remoteDamp = this.remoteSnapAge > 0.09 ? Math.pow(0.05, dt) : 1;
 
     // Reconcile players every render frame without fighting local RTT prediction
     this.players.forEach((p) => {
       const target = this.remotePlayerTargets.get(p.id);
       if (!target) return;
 
-      if (!isNewSnap && canDeadReckon && this.stats.phase === 'playing') {
-        target.vx *= staleDamp;
-        target.vy *= staleDamp;
-        target.x = Math.max(24, Math.min(WORLD_W - 24, target.x + target.vx * dt));
-        target.y = Math.max(24, Math.min(WORLD_H - 24, target.y + target.vy * dt));
+      if (!isNewSnap && canDeadReckonRemote && this.stats.phase === 'playing') {
+        target.vx *= remoteDamp;
+        target.vy *= remoteDamp;
+        target.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, target.x + target.vx * dt));
+        target.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, target.y + target.vy * dt));
       }
 
       const canLocalPredict =
@@ -1469,18 +1470,18 @@ export class FootballEngine {
           p.x += perpX * perpAlpha;
           p.y += perpY * perpAlpha;
 
-          if (along > 0) {
+          if (along > 12) {
             const catchAlpha = 1 - Math.exp(-5.5 * dt);
             p.x += nx * along * catchAlpha;
             p.y += ny * along * catchAlpha;
-          } else if (along < -145) {
-            const excess = along + 120;
-            const pullAlpha = 1 - Math.exp(-6.0 * dt);
+          } else if (along < -180) {
+            const excess = along + 145;
+            const pullAlpha = 1 - Math.exp(-5.0 * dt);
             p.x += nx * excess * pullAlpha;
             p.y += ny * excess * pullAlpha;
           }
-        } else {
-          const idleAlpha = 1 - Math.exp(-6.5 * dt);
+        } else if (this.remoteSnapAge < 0.25) {
+          const idleAlpha = 1 - Math.exp(-7.5 * dt);
           p.x += dx * idleAlpha;
           p.y += dy * idleAlpha;
         }
@@ -1492,14 +1493,14 @@ export class FootballEngine {
           p.x = target.x;
           p.y = target.y;
         } else {
-          const blend = 1 - Math.exp(-11 * dt);
+          const blend = 1 - Math.exp(-13 * dt);
           p.x += dx * blend;
           p.y += dy * blend;
         }
       }
 
-      p.x = Math.max(24, Math.min(WORLD_W - 24, p.x));
-      p.y = Math.max(24, Math.min(WORLD_H - 24, p.y));
+      p.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, p.x));
+      p.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, p.y));
       p.stride += Math.hypot(p.vx, p.vy) * dt * 0.045;
     });
 
@@ -1529,7 +1530,7 @@ export class FootballEngine {
       this.ball.vz = 0;
       this.ball.trail = [];
     } else {
-      if (!isNewSnap && canDeadReckon) {
+      if (!isNewSnap && canDeadReckonBall) {
         const bt = this.remoteBallTarget;
         bt.x += bt.vx * dt;
         bt.y += bt.vy * dt;

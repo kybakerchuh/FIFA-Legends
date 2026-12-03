@@ -210,7 +210,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && keyPresetRef.current !== 'arrows') {
           keyPresetRef.current = 'arrows';
           setKeyPreset('arrows');
-        } else if (['KeyW', 'KeyA', 'KeyD'].includes(e.code) && keyPresetRef.current !== 'wasd') {
+        } else if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code) && keyPresetRef.current !== 'wasd') {
           keyPresetRef.current = 'wasd';
           setKeyPreset('wasd');
         }
@@ -258,6 +258,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
     let lastSentWasRelay = false;
     let lastHostPhase = engine.stats.phase;
     let lastHostOwner = engine.ball.ownerId;
+    let lastWasPaused = pausedRef.current;
     let prevGpButtons: boolean[] = [];
 
     const readInputs = (): { p1: InputState; p2?: InputState } => {
@@ -375,7 +376,38 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
 
       const activeRtc = rtcClientRef.current;
       const isRelay = Boolean(activeRtc?.isRelayMode());
-      const minSyncGap = isRelay ? 0.072 : 0.022;
+      const isLowLatency = activeRtc?.isLowLatency ? activeRtc.isLowLatency() : !isRelay;
+      const minSyncGap = isLowLatency ? 0.025 : 0.175;
+
+      if (pausedRef.current !== lastWasPaused) {
+        lastWasPaused = pausedRef.current;
+        if (pausedRef.current) {
+          keysRef.current.clear();
+          prevKeysRef.current.clear();
+          touchStickRef.current.active = false;
+          touchStickRef.current.x = 0;
+          touchStickRef.current.y = 0;
+          touchBtnsRef.current.sprint = false;
+          touchBtnsRef.current.shoot = false;
+          if (remoteP2InputRef) {
+            remoteP2InputRef.current = {
+              moveX: 0,
+              moveY: 0,
+              sprint: false,
+              passPressed: false,
+              throughPressed: false,
+              shootHeld: false,
+              shootReleased: false,
+              switchPressed: false,
+              tacklePressed: false,
+              skillPressed: false,
+            };
+          }
+        } else {
+          netSyncTimer = minSyncGap;
+          lastSentMoveX = 999;
+        }
+      }
 
       if (h2hRole === 'guest') {
         let latestP1: InputState = {
@@ -407,8 +439,12 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             p1.shootHeld !== lastSentShootHeld;
           const hasActiveMotion =
             Math.hypot(p1.moveX, p1.moveY) > 0.05 || p1.sprint || p1.shootHeld;
-          const changeMinGap = isRelay ? 0.045 : 0.016;
-          const heartbeatGap = isRelay ? (hasActiveMotion ? 0.11 : 0.75) : minSyncGap;
+          const changeMinGap = isLowLatency ? 0.016 : 0.095;
+          const heartbeatGap = isLowLatency
+            ? minSyncGap
+            : hasActiveMotion
+            ? 0.19
+            : 0.9;
 
           if (activeRtc?.isOpen()) {
             if (hasDiscreteEvent) {

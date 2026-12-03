@@ -50,6 +50,7 @@ export interface H2HLinkClient {
   setCallbacks: (next: WebRTCH2HCallbacks) => void;
   isOpen: () => boolean;
   isRelayMode: () => boolean;
+  isLowLatency?: () => boolean;
   send: (msg: H2HDataMessage) => void;
   sendFast: (msg: H2HDataMessage) => void;
   ingestRelayRoom?: (room: H2HRoomDoc) => void;
@@ -158,6 +159,10 @@ export class WebRTCH2HClient implements H2HLinkClient {
 
   public isRelayMode(): boolean {
     return false;
+  }
+
+  public isLowLatency(): boolean {
+    return !this.closed && this.dc?.readyState === 'open';
   }
 
   public getLocalIceCandidates(): string[] {
@@ -404,6 +409,13 @@ export class FirestoreRelayClient implements H2HLinkClient {
   // Isolated subcollection subscription (watches opposite peer only — zero self-echo)
   private peerUnsub: (() => void) | null = null;
 
+  // Low-latency WebSocket relay (/ws-h2h) with automatic fallback to Firestore relay
+  private ws: WebSocket | null = null;
+  private wsOpen = false;
+  private wsPeerOnline = false;
+  private wsReconnectTimer: number | null = null;
+  private wsPingTimer: number | null = null;
+
   // Inbound deduplication cursors
   private lastInboundHostSeq = 0;
   private lastInboundHostEvSeq = 0;
@@ -414,8 +426,137 @@ export class FirestoreRelayClient implements H2HLinkClient {
     this.roomCode = roomCode;
     this.role = role;
     this.callbacks = callbacks;
+    this.connectWebSocket();
     if (callbacks.onMessage) {
       this.ensurePeerSubscription();
+    }
+  }
+
+  private connectWebSocket() {
+    if (this.closed || typeof window === 'undefined' || !window.location?.host) return;
+    if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
+      return;
+    }
+
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws-h2h?room=${encodeURIComponent(this.roomCode)}&role=${this.role}`;
+      const sock = new WebSocket(url);
+      this.ws = sock;
+
+      sock.onopen = () => {
+        if (this.closed || this.ws !== sock) {
+          sock.close();
+          return;
+        }
+        this.wsOpen = true;
+        if (this.wsPingTimer !== null) clearInterval(this.wsPingTimer);
+        this.wsPingTimer = window.setInterval(() => {
+          if (this.wsOpen && this.ws?.readyState === WebSocket.OPEN) {
+            try {
+              this.ws.send(JSON.stringify({ type: '_ping', t: Date.now() }));
+            } catch {
+              // ignore
+            }
+          }
+        }, 12000);
+      };
+
+      sock.onmessage = (evt) => {
+        if (this.closed || this.ws !== sock) return;
+        try {
+          const data = JSON.parse(String(evt.data)) as
+            | { type: '_relay_peer'; peerOnline: boolean }
+            | { type: '_pong'; t: number }
+            | H2HDataMessage;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === '_relay_peer') {
+            this.wsPeerOnline = Boolean(data.peerOnline);
+            if (this.wsPeerOnline && this.role === 'host' && this.latestSnap) {
+              this.sendOverWs({ type: 'snapshot', snapshot: this.latestSnap });
+            }
+            return;
+          }
+          if (data.type === '_pong') return;
+          this.handleInboundWsMessage(data as H2HDataMessage);
+        } catch {
+          // ignore malformed WS frame
+        }
+      };
+
+      const scheduleReconnect = () => {
+        if (this.ws !== sock) return;
+        this.wsOpen = false;
+        this.wsPeerOnline = false;
+        this.ws = null;
+        if (this.wsPingTimer !== null) {
+          clearInterval(this.wsPingTimer);
+          this.wsPingTimer = null;
+        }
+        if (!this.closed && this.wsReconnectTimer === null) {
+          this.wsReconnectTimer = window.setTimeout(() => {
+            this.wsReconnectTimer = null;
+            this.connectWebSocket();
+          }, 1500);
+        }
+      };
+
+      sock.onclose = scheduleReconnect;
+      sock.onerror = () => {
+        // onclose fires right after
+      };
+    } catch {
+      // Fallback to Firestore relay only
+    }
+  }
+
+  private sendOverWs(msg: H2HDataMessage): boolean {
+    if (!this.wsOpen || !this.wsPeerOnline || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private handleInboundWsMessage(msg: H2HDataMessage) {
+    if (msg.type === 'snapshot' && this.role === 'guest') {
+      if (msg.snapshot.seq > this.lastInboundHostSeq) {
+        this.lastInboundHostSeq = msg.snapshot.seq;
+        this.callbacks.onMessage?.(msg);
+      }
+      return;
+    }
+    if (msg.type === 'input' && this.role === 'host') {
+      const seq = msg.seq ?? 0;
+      const hasDiscrete =
+        msg.input.passPressed ||
+        msg.input.throughPressed ||
+        msg.input.shootReleased ||
+        msg.input.switchPressed ||
+        msg.input.tacklePressed ||
+        Boolean(msg.input.skillPressed);
+      if (seq > this.lastInboundGuestSeq || hasDiscrete) {
+        if (seq > this.lastInboundGuestSeq) {
+          this.lastInboundGuestSeq = seq;
+        }
+        this.callbacks.onMessage?.(msg);
+      }
+      return;
+    }
+    if (msg.type === 'fulltime' && this.role === 'guest') {
+      this.callbacks.onMessage?.(msg);
+      return;
+    }
+    if (msg.type === 'request_powerplay' && this.role === 'host') {
+      this.callbacks.onMessage?.(msg);
+      return;
+    }
+    if (msg.type === 'leave' || msg.type === 'gate_ack') {
+      this.callbacks.onMessage?.(msg);
     }
   }
 
@@ -436,6 +577,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
 
   public setCallbacks(next: WebRTCH2HCallbacks) {
     this.callbacks = next;
+    this.connectWebSocket();
     this.ensurePeerSubscription();
   }
 
@@ -445,6 +587,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
 
   public isRelayMode(): boolean {
     return true;
+  }
+
+  public isLowLatency(): boolean {
+    return !this.closed && this.wsOpen && this.wsPeerOnline;
   }
 
   public send(msg: H2HDataMessage) {
@@ -461,6 +607,9 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.role === 'host') {
       if (msg.type === 'snapshot') {
         this.latestSnap = msg.snapshot;
+        if (this.sendOverWs(msg)) {
+          return;
+        }
       } else if (msg.type === 'fulltime') {
         this.hostEvSeq += 1;
         this.hostEvType = 'fulltime';
@@ -471,9 +620,14 @@ export class FirestoreRelayClient implements H2HLinkClient {
           awayShots: Math.max(0, Math.round(msg.summary.awayShots)),
           homePossessionPct: Math.max(0, Math.min(100, Math.round(msg.summary.homePossessionPct))),
         };
+        this.sendOverWs(msg);
       } else if (msg.type === 'leave') {
         this.hostEvSeq += 1;
         this.hostEvType = 'leave';
+        this.sendOverWs(msg);
+      } else if (msg.type === 'gate_ack') {
+        this.sendOverWs(msg);
+        return;
       }
       this.scheduleFlush(immediate);
       return;
@@ -482,6 +636,9 @@ export class FirestoreRelayClient implements H2HLinkClient {
     // Guest outbound
     if (msg.type === 'input') {
       this.guestSeq = Math.max(this.guestSeq + 1, Math.round(msg.seq ?? 0));
+      if (this.sendOverWs({ type: 'input', input: msg.input, seq: this.guestSeq })) {
+        return;
+      }
       this.guestMove = {
         moveX: Math.max(-1, Math.min(1, Math.round(msg.input.moveX * 100) / 100)),
         moveY: Math.max(-1, Math.min(1, Math.round(msg.input.moveY * 100) / 100)),
@@ -503,15 +660,19 @@ export class FirestoreRelayClient implements H2HLinkClient {
       }
       this.scheduleFlush(immediate);
     } else if (msg.type === 'request_powerplay') {
+      if (this.sendOverWs(msg)) return;
       this.guestActSeq += 1;
       this.guestActions.push({ seq: this.guestActSeq, kind: 'powerplay' });
       if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
       this.scheduleFlush(true);
     } else if (msg.type === 'leave') {
+      this.sendOverWs(msg);
       this.guestActSeq += 1;
       this.guestActions.push({ seq: this.guestActSeq, kind: 'leave' });
       if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
       this.scheduleFlush(true);
+    } else if (msg.type === 'gate_ack') {
+      this.sendOverWs(msg);
     }
   }
 
@@ -521,7 +682,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 70;
+    const minIntervalMs = 175;
     const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
 
     if (waitMs === 0) {
@@ -743,6 +904,24 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.closed) return;
     this.closed = true;
     this.dirty = false;
+    this.wsOpen = false;
+    this.wsPeerOnline = false;
+    if (this.wsReconnectTimer !== null) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    if (this.wsPingTimer !== null) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
     if (this.peerUnsub) {
       this.peerUnsub();
       this.peerUnsub = null;

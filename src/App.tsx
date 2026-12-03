@@ -1177,7 +1177,7 @@ export default function App() {
 
     const startSnapSeq = lastSnapshotSeqRef.current;
     const startGuestSeq = lastGuestInputSeqRef.current;
-    const delayMs = h2hSession.role === 'guest' ? 2400 : 3200;
+    const delayMs = h2hSession.role === 'guest' ? 1600 : 2200;
 
     const timer = window.setTimeout(() => {
       const cur = h2hSessionRef.current;
