@@ -299,6 +299,49 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "H2HGateAckDoc": {
+      "title": "H2HGateAckDoc",
+      "description": "Isolated per-player per-round OST gate completion and acceptance record under /h2h_rooms/{roomCode}/acks/{ackId}.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "guest"],
+          "maxLength": 10
+        },
+        "roundId": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "correct": {
+          "type": "boolean"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "role",
+        "roundId",
+        "done",
+        "correct",
+        "accepted",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -319,6 +362,12 @@
         "$ref": "#/entities/H2HRoom"
       },
       "description": "Two-device head-to-head WebRTC room code signaling and synchronized OST problem barrier."
+    },
+    "/h2h_rooms/{roomCode}/acks/{ackId}": {
+      "schema": {
+        "$ref": "#/entities/H2HGateAckDoc"
+      },
+      "description": "Per-player per-round OST gate completion and acceptance state isolated from parent room updates."
     }
   }
 }

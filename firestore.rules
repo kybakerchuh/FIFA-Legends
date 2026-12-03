@@ -177,6 +177,19 @@ service cloud.firestore {
         && a.accepted is bool;
     }
 
+    function isValidH2HGateAckDoc(data) {
+      return data.keys().hasAll(['uid', 'role', 'roundId', 'done', 'correct', 'accepted', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'roundId', 'done', 'correct', 'accepted', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.role in ['host', 'guest']
+        && data.roundId is int && data.roundId >= 1 && data.roundId <= 100
+        && data.done is bool
+        && data.correct is bool
+        && data.accepted is bool
+        && data.updatedAt is timestamp;
+    }
+
     function isValidHostRelay(r) {
       return r is map
         && r.keys().hasAll(['seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary'])
@@ -440,6 +453,66 @@ service cloud.firestore {
           )
         );
       allow delete: if false;
+
+      match /acks/{ackId} {
+        allow get: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(ackId)
+          && exists(/databases/$(database)/documents/h2h_rooms/$(roomCode))
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.hostUid
+            || (
+              get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
+            )
+          );
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(ackId)
+          && isValidH2HGateAckDoc(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/h2h_rooms/$(roomCode))
+          && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.status != 'finished'
+          && (
+            (
+              incoming().role == 'host'
+              && ackId == string(incoming().roundId) + '_host'
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.hostUid
+            )
+            || (
+              incoming().role == 'guest'
+              && ackId == string(incoming().roundId) + '_guest'
+              && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(ackId)
+          && isValidH2HGateAckDoc(incoming())
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().roundId == existing().roundId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['done', 'correct', 'accepted', 'updatedAt'])
+          && exists(/databases/$(database)/documents/h2h_rooms/$(roomCode))
+          && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.status != 'finished'
+          && (
+            (
+              existing().role == 'host'
+              && ackId == string(existing().roundId) + '_host'
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.hostUid
+            )
+            || (
+              existing().role == 'guest'
+              && ackId == string(existing().roundId) + '_guest'
+              && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
+            )
+          );
+        allow delete: if false;
+      }
     }
   }
 }

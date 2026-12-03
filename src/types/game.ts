@@ -254,6 +254,15 @@ export interface H2HGateAck {
   accepted: boolean;
 }
 
+export interface H2HGateAckDoc {
+  uid: string;
+  role: H2HRole;
+  roundId: number;
+  done: boolean;
+  correct: boolean;
+  accepted: boolean;
+}
+
 export interface H2HGateState {
   roundId: number;
   mode: H2HGateMode;

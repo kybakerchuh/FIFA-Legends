@@ -33,6 +33,7 @@ import { FootballEngine, InputState } from './engine/footballEngine';
 import { simulateMatchResult } from './engine/matchSimulator';
 import {
   createDefaultProfile,
+  FirestoreErrorInfo,
   loadOrCreateUserProfile,
   saveUserProfile,
   signInWithGoogle,
@@ -44,14 +45,17 @@ import {
   enableH2HRelay,
   finishH2HRoom,
   getH2HRoomFromServer,
+  getH2HRoundAcksFromServer,
   mergeRoomGate,
   pushH2HGateRound,
   respondH2HGate,
   subscribeH2HRoom,
+  subscribeH2HRoundAcks,
 } from './firebase/h2hRooms';
 import { FirestoreRelayClient, H2HLinkClient } from './multiplayer/webrtcClient';
 import {
   CompetitionMode,
+  H2HGateAckDoc,
   H2HGateState,
   H2HRole,
   H2HRoomDoc,
@@ -97,6 +101,39 @@ function gatesEqual(a: H2HGateState | null, b: H2HGateState | null): boolean {
     a.guestCorrect === b.guestCorrect &&
     a.guestAccepted === b.guestAccepted
   );
+}
+
+function formatH2HGateError(err: unknown): string {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const lower = rawMsg.toLowerCase();
+  if (lower.includes('quota exceeded')) {
+    return 'Daily Firestore quota reached. Please try again tomorrow.';
+  }
+
+  let parsed: FirestoreErrorInfo | null = null;
+  try {
+    const candidate = JSON.parse(rawMsg) as Partial<FirestoreErrorInfo>;
+    if (candidate && typeof candidate.error === 'string' && candidate.operationType) {
+      parsed = candidate as FirestoreErrorInfo;
+    }
+  } catch {
+    // plain text error
+  }
+
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    if (parsed) {
+      const verified = parsed.authInfo?.emailVerified;
+      const op = parsed.operationType;
+      const path = parsed.path ?? 'room';
+      if (verified === false) {
+        return 'Your Google account email is not verified. Sign in with a verified Google account to play H2H.';
+      }
+      return `Room permission denied (${op} ${path}, verified=${String(verified)}). Leave and start a new room.`;
+    }
+    return 'Room permission mismatch or session expired. Leave and start a new room.';
+  }
+
+  return 'Could not confirm with the match server. Check connection and tap Retry.';
 }
 
 export default function App() {
@@ -169,6 +206,11 @@ export default function App() {
     done: boolean;
     correct: boolean;
     accepted: boolean;
+  } | null>(null);
+  const [h2hRoundAcks, setH2hRoundAcks] = useState<{
+    roundId: number;
+    host: H2HGateAckDoc | null;
+    guest: H2HGateAckDoc | null;
   } | null>(null);
   const [h2hGateAcceptPending, setH2hGateAcceptPending] = useState(false);
   const [h2hGateError, setH2hGateError] = useState<string | null>(null);
@@ -606,6 +648,7 @@ export default function App() {
     setH2hLocalGate(null);
     h2hLocalGateRef.current = null;
     setH2hPeerGate(null);
+    setH2hRoundAcks(null);
     setH2hGateAcceptPending(false);
     setH2hGateError(null);
     setH2hSyncError(null);
@@ -638,6 +681,7 @@ export default function App() {
       if (h2hGateRef.current?.roundId !== nextGate.roundId) {
         setH2hGateAcceptPending(false);
         setH2hGateError(null);
+        setH2hRoundAcks(null);
       }
       h2hGateRef.current = nextGate;
       setH2hGate(nextGate);
@@ -708,6 +752,7 @@ export default function App() {
       setH2hLocalGate(null);
       h2hLocalGateRef.current = null;
       setH2hPeerGate(null);
+      setH2hRoundAcks(null);
       setH2hGateAcceptPending(false);
       setH2hGateError(null);
       setH2hSyncError(null);
@@ -923,29 +968,36 @@ export default function App() {
     const r = h2hGate.roundId;
     const loc = h2hLocalGate?.roundId === r ? h2hLocalGate : null;
     const peer = h2hPeerGate?.roundId === r ? h2hPeerGate : null;
+    const subAcks = h2hRoundAcks?.roundId === r ? h2hRoundAcks : null;
     const isHost = h2hSession?.role === 'host';
     return {
       ...h2hGate,
       hostDone:
         h2hGate.hostDone ||
+        Boolean(subAcks?.host?.done) ||
         (isHost ? Boolean(loc?.done) : Boolean(peer?.role === 'host' && peer.done)),
       hostCorrect:
         h2hGate.hostCorrect ||
+        Boolean(subAcks?.host?.correct) ||
         (isHost ? Boolean(loc?.correct) : Boolean(peer?.role === 'host' && peer.correct)),
       hostAccepted:
         h2hGate.hostAccepted ||
+        Boolean(subAcks?.host?.accepted) ||
         (isHost ? Boolean(loc?.accepted) : Boolean(peer?.role === 'host' && peer.accepted)),
       guestDone:
         h2hGate.guestDone ||
+        Boolean(subAcks?.guest?.done) ||
         (!isHost ? Boolean(loc?.done) : Boolean(peer?.role === 'guest' && peer.done)),
       guestCorrect:
         h2hGate.guestCorrect ||
+        Boolean(subAcks?.guest?.correct) ||
         (!isHost ? Boolean(loc?.correct) : Boolean(peer?.role === 'guest' && peer.correct)),
       guestAccepted:
         h2hGate.guestAccepted ||
+        Boolean(subAcks?.guest?.accepted) ||
         (!isHost ? Boolean(loc?.accepted) : Boolean(peer?.role === 'guest' && peer.accepted)),
     };
-  }, [h2hGate, h2hLocalGate, h2hPeerGate, h2hSession?.role]);
+  }, [h2hGate, h2hLocalGate, h2hPeerGate, h2hRoundAcks, h2hSession?.role]);
 
   useEffect(() => {
     if (
@@ -993,6 +1045,35 @@ export default function App() {
     h2hSession && (!mergedH2HGate || mergedH2HGate.roundId === 0 || mergedH2HGate.mode === 'none')
   );
 
+  // Subscribe to isolated /h2h_rooms/{code}/acks/{roundId}_{role} documents while gate is open
+  const activeGateRoundId = activeH2HGate?.roundId ?? 0;
+  useEffect(() => {
+    if (!h2hSession || activeGateRoundId < 1 || h2hOpponentDisconnected || matchSummary) {
+      return;
+    }
+
+    return subscribeH2HRoundAcks(
+      h2hSession.roomCode,
+      activeGateRoundId,
+      (ackRole, ackDoc) => {
+        if (ackDoc.roundId !== activeGateRoundId) return;
+        setH2hRoundAcks((prev) => {
+          const base =
+            prev && prev.roundId === activeGateRoundId
+              ? prev
+              : { roundId: activeGateRoundId, host: null, guest: null };
+          return {
+            ...base,
+            [ackRole]: ackDoc,
+          };
+        });
+      },
+      (err) => {
+        console.error('H2H round ack listener error:', err);
+      }
+    );
+  }, [h2hSession, activeGateRoundId, h2hOpponentDisconnected, matchSummary]);
+
   // Safety poll while an H2H OST gate is open or guest is syncing live pitch (recovers from delayed/coalesced onSnapshot on school Wi-Fi)
   const waitingForGuestLiveSync = Boolean(
     h2hSession?.role === 'guest' &&
@@ -1024,6 +1105,23 @@ export default function App() {
           gatePushInFlightRef.current === null
         ) {
           triggerH2HGateProblem('warmup');
+        }
+        const openRoundId = activeH2HGate?.roundId ?? (fresh.gate.mode !== 'none' ? fresh.gate.roundId : 0);
+        if (openRoundId >= 1) {
+          const serverAcks = await getH2HRoundAcksFromServer(h2hSession.roomCode, openRoundId);
+          if (!cancelled && (serverAcks.host || serverAcks.guest)) {
+            setH2hRoundAcks((prev) => {
+              const base =
+                prev && prev.roundId === openRoundId
+                  ? prev
+                  : { roundId: openRoundId, host: null, guest: null };
+              return {
+                roundId: openRoundId,
+                host: serverAcks.host ?? base.host,
+                guest: serverAcks.guest ?? base.guest,
+              };
+            });
+          }
         }
       } catch {
         // Ignore transient poll errors; next interval retries
@@ -2036,7 +2134,7 @@ export default function App() {
                 });
               }
               try {
-                const updatedGate = await respondH2HGate(
+                const ackDoc = await respondH2HGate(
                   h2hSession.roomCode,
                   h2hSession.role,
                   roundId,
@@ -2048,9 +2146,21 @@ export default function App() {
                     ),
                   }
                 );
-                applyServerGate(updatedGate);
+                if (ackDoc) {
+                  setH2hRoundAcks((prev) => {
+                    const base =
+                      prev && prev.roundId === roundId
+                        ? prev
+                        : { roundId, host: null, guest: null };
+                    return { ...base, [h2hSession.role]: ackDoc };
+                  });
+                }
               } catch (err) {
                 console.error('Failed to submit H2H answer:', err);
+                const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+                if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions') || msg.includes('quota exceeded')) {
+                  setH2hGateError(formatH2HGateError(err));
+                }
               }
             }}
             onAcceptContinue={async (correct) => {
@@ -2065,7 +2175,7 @@ export default function App() {
               };
               h2hLocalGateRef.current = optimisticLocal;
               try {
-                const updatedGate = await respondH2HGate(
+                const ackDoc = await respondH2HGate(
                   h2hSession.roomCode,
                   h2hSession.role,
                   roundId,
@@ -2075,7 +2185,15 @@ export default function App() {
                     accepted: true,
                   }
                 );
-                applyServerGate(updatedGate);
+                if (ackDoc) {
+                  setH2hRoundAcks((prev) => {
+                    const base =
+                      prev && prev.roundId === roundId
+                        ? prev
+                        : { roundId, host: null, guest: null };
+                    return { ...base, [h2hSession.role]: ackDoc };
+                  });
+                }
                 setH2hLocalGate(optimisticLocal);
                 if (!h2hSession.rtcClient.isRelayMode() && h2hSession.rtcClient.isOpen()) {
                   h2hSession.rtcClient.send({
@@ -2089,16 +2207,7 @@ export default function App() {
                 }
               } catch (err) {
                 console.error('Failed to accept H2H continue:', err);
-                const raw = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-                if (raw.includes('quota exceeded')) {
-                  setH2hGateError('Daily Firestore quota reached. Please try again tomorrow.');
-                } else if (raw.includes('permission-denied') || raw.includes('missing or insufficient permissions')) {
-                  setH2hGateError('Room permission mismatch or session expired. Leave and start a new room.');
-                } else {
-                  setH2hGateError(
-                    'Could not confirm with the match server. Check connection and tap Retry.'
-                  );
-                }
+                setH2hGateError(formatH2HGateError(err));
               } finally {
                 setH2hGateAcceptPending(false);
               }

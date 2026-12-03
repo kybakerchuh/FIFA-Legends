@@ -27,4 +27,6 @@ export const DIRTY_DOZEN_VECTORS: RuleTestVector[] = [
   { id: 13, name: 'H2H Room Enumeration', collection: 'h2h_rooms', operation: 'list', expected: 'PERMISSION_DENIED', reason: 'allow list: if false on /h2h_rooms/{roomCode}' },
   { id: 14, name: 'H2H Opponent Acceptance Forgery', collection: 'h2h_rooms', operation: 'update', expected: 'PERMISSION_DENIED', reason: 'HostGateRespond / GuestGateRespond enforce opponent gate fields unchanged' },
   { id: 15, name: 'H2H Cross-Peer Relay Tampering', collection: 'h2h_rooms', operation: 'update', expected: 'PERMISSION_DENIED', reason: 'HostRelay / GuestRelay restrict writes strictly to hostUid / guestUid during relay status' },
+  { id: 16, name: 'H2H Ack Role & ID Spoofing', collection: 'h2h_rooms', operation: 'create', expected: 'PERMISSION_DENIED', reason: 'acks/{ackId} Master Gate verifies parent hostUid/guestUid and role-matched roundId ackId' },
+  { id: 17, name: 'H2H Ack Collection Enumeration', collection: 'h2h_rooms', operation: 'list', expected: 'PERMISSION_DENIED', reason: 'allow list: if false on /h2h_rooms/{roomCode}/acks/{ackId}' },
 ];

@@ -8,7 +8,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
-  H2HGateAck,
+  H2HGateAckDoc,
   H2HGateMode,
   H2HGateState,
   H2HGuestRelayPacket,
@@ -294,12 +294,16 @@ export async function respondH2HGate(
   role: H2HRole,
   expectedRoundId: number,
   update: { done: boolean; correct: boolean; accepted: boolean }
-): Promise<H2HGateState | null> {
+): Promise<H2HGateAckDoc | null> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in with Google to continue the Head-to-Head match.');
   const code = normalizeRoomCode(roomCode);
-  const path = `h2h_rooms/${code}`;
-  const ref = doc(db, 'h2h_rooms', code);
-  const ackField = role === 'host' ? 'hostGateAck' : 'guestGateAck';
-  const safeRoundId = Math.max(0, Math.min(100, Math.round(expectedRoundId)));
+  if (!isValidRoomCodeFormat(code)) throw new Error('Invalid room code format.');
+  const safeRoundId = Math.max(1, Math.min(100, Math.round(expectedRoundId)));
+  const ackId = `${safeRoundId}_${role}`;
+  const path = `h2h_rooms/${code}/acks/${ackId}`;
+  const ackRef = doc(db, 'h2h_rooms', code, 'acks', ackId);
+
   const roundKey = `${code}:${role}:${safeRoundId}`;
   const nextSeq = (gateRespondSeqMap.get(roundKey) ?? 0) + 1;
   gateRespondSeqMap.set(roundKey, nextSeq);
@@ -307,38 +311,103 @@ export async function respondH2HGate(
     gateAcceptedRoundSet.add(roundKey);
   }
 
+  let writtenAck: H2HGateAckDoc | null = null;
   try {
     await withRetry(async () => {
-      if ((gateRespondSeqMap.get(roundKey) ?? 0) > nextSeq && !update.accepted) {
+      if (
+        ((gateRespondSeqMap.get(roundKey) ?? 0) > nextSeq || gateAcceptedRoundSet.has(roundKey)) &&
+        !update.accepted
+      ) {
         return;
       }
       const effectiveAccepted = Boolean(update.accepted || gateAcceptedRoundSet.has(roundKey));
-      const ack: H2HGateAck = {
+      const payload: H2HGateAckDoc = {
+        uid: user.uid,
+        role,
         roundId: safeRoundId,
         done: Boolean(update.done),
         correct: Boolean(update.correct),
         accepted: effectiveAccepted,
       };
-      await updateDoc(ref, {
-        [ackField]: ack,
+      await setDoc(ackRef, {
+        ...payload,
         updatedAt: serverTimestamp(),
       });
+      writtenAck = payload;
     });
-    try {
-      const snap = await getDocFromServer(ref);
-      if (snap.exists()) {
-        const data = snap.data() as H2HRoomDoc;
-        if (data.gate && data.gate.roundId === safeRoundId) {
-          return mergeRoomGate(data);
+    return writtenAck;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeH2HRoundAcks(
+  roomCode: string,
+  roundId: number,
+  onAck: (role: H2HRole, ack: H2HGateAckDoc) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const code = normalizeRoomCode(roomCode);
+  const safeRoundId = Math.max(1, Math.min(100, Math.round(roundId)));
+  if (!auth.currentUser || !isValidRoomCodeFormat(code) || safeRoundId < 1) {
+    return () => {};
+  }
+
+  const unsubs = (['host', 'guest'] as H2HRole[]).map((r) => {
+    const ackId = `${safeRoundId}_${r}`;
+    const path = `h2h_rooms/${code}/acks/${ackId}`;
+    const ackRef = doc(db, 'h2h_rooms', code, 'acks', ackId);
+    return onSnapshot(
+      ackRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as H2HGateAckDoc;
+        if (data.roundId === safeRoundId) {
+          onAck(r, data);
+        }
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch (e) {
+          if (onError && e instanceof Error) onError(e);
         }
       }
-    } catch {
-      // Listener & local optimistic gate still proceed cleanly
-    }
-    return null;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    );
+  });
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
+export async function getH2HRoundAcksFromServer(
+  roomCode: string,
+  roundId: number
+): Promise<{ host: H2HGateAckDoc | null; guest: H2HGateAckDoc | null }> {
+  const code = normalizeRoomCode(roomCode);
+  const safeRoundId = Math.max(1, Math.min(100, Math.round(roundId)));
+  if (!auth.currentUser || !isValidRoomCodeFormat(code) || safeRoundId < 1) {
+    return { host: null, guest: null };
   }
+
+  const hostRef = doc(db, 'h2h_rooms', code, 'acks', `${safeRoundId}_host`);
+  const guestRef = doc(db, 'h2h_rooms', code, 'acks', `${safeRoundId}_guest`);
+  const [hostRes, guestRes] = await Promise.allSettled([
+    getDocFromServer(hostRef),
+    getDocFromServer(guestRef),
+  ]);
+
+  const parse = (res: PromiseSettledResult<Awaited<ReturnType<typeof getDocFromServer>>>) => {
+    if (res.status !== 'fulfilled' || !res.value.exists()) return null;
+    const data = res.value.data() as H2HGateAckDoc;
+    return data.roundId === safeRoundId ? data : null;
+  };
+
+  return {
+    host: parse(hostRes),
+    guest: parse(guestRes),
+  };
 }
 
 export async function enableH2HRelay(roomCode: string): Promise<boolean> {
