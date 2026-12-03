@@ -409,12 +409,15 @@ export class FirestoreRelayClient implements H2HLinkClient {
   // Isolated subcollection subscription (watches opposite peer only — zero self-echo)
   private peerUnsub: (() => void) | null = null;
 
-  // Low-latency WebSocket relay (/ws-h2h) with automatic fallback to Firestore relay
+  // Low-latency WebSocket relay (/ws-h2h) with optional P2P bridge & automatic Firestore fallback
   private ws: WebSocket | null = null;
   private wsOpen = false;
   private wsPeerOnline = false;
   private wsReconnectTimer: number | null = null;
   private wsPingTimer: number | null = null;
+  private wsPeerWaiters: ((online: boolean) => void)[] = [];
+  private p2p: WebRTCH2HClient | null = null;
+  private p2pLastInboundMs = 0;
 
   // Inbound deduplication cursors
   private lastInboundHostSeq = 0;
@@ -429,6 +432,79 @@ export class FirestoreRelayClient implements H2HLinkClient {
     this.connectWebSocket();
     if (callbacks.onMessage) {
       this.ensurePeerSubscription();
+    }
+  }
+
+  public isWsPeerOnline(): boolean {
+    return !this.closed && this.wsOpen && this.wsPeerOnline;
+  }
+
+  public waitForWsPeer(timeoutMs = 700): Promise<boolean> {
+    if (this.isWsPeerOnline()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = window.setTimeout(() => finish(this.isWsPeerOnline()), timeoutMs);
+      this.wsPeerWaiters.push(finish);
+    });
+  }
+
+  public attachP2P(rtc: WebRTCH2HClient) {
+    if (this.closed) {
+      rtc.close();
+      return;
+    }
+    if (this.p2p && this.p2p !== rtc) {
+      this.p2p.close();
+    }
+    this.p2p = rtc;
+    this.p2pLastInboundMs = performance.now();
+    rtc.setCallbacks({
+      onOpen: () => {
+        this.p2pLastInboundMs = performance.now();
+      },
+      onMessage: (msg) => {
+        this.p2pLastInboundMs = performance.now();
+        this.handleInboundWsMessage(msg);
+      },
+      onP2PFailed: () => {
+        if (this.p2p === rtc) {
+          this.p2p = null;
+          rtc.close();
+        }
+      },
+      onClose: () => {
+        if (this.p2p === rtc) {
+          this.p2p = null;
+        }
+      },
+      onError: () => {
+        if (this.p2p === rtc) {
+          this.p2p = null;
+          rtc.close();
+        }
+      },
+    });
+  }
+
+  private isHealthyP2P(): boolean {
+    if (!this.p2p || !this.p2p.isOpen()) return false;
+    if (this.p2pLastInboundMs > 0 && performance.now() - this.p2pLastInboundMs > 2500) {
+      return false;
+    }
+    return true;
+  }
+
+  private resolveWsPeerWaiters(online: boolean) {
+    if (!online) return;
+    while (this.wsPeerWaiters.length > 0) {
+      const fn = this.wsPeerWaiters.shift();
+      fn?.(true);
     }
   }
 
@@ -472,8 +548,11 @@ export class FirestoreRelayClient implements H2HLinkClient {
           if (!data || typeof data !== 'object') return;
           if (data.type === '_relay_peer') {
             this.wsPeerOnline = Boolean(data.peerOnline);
-            if (this.wsPeerOnline && this.role === 'host' && this.latestSnap) {
-              this.sendOverWs({ type: 'snapshot', snapshot: this.latestSnap });
+            if (this.wsPeerOnline) {
+              this.resolveWsPeerWaiters(true);
+              if (this.role === 'host' && this.latestSnap) {
+                this.sendOverWs({ type: 'snapshot', snapshot: this.latestSnap });
+              }
             }
             return;
           }
@@ -497,7 +576,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
           this.wsReconnectTimer = window.setTimeout(() => {
             this.wsReconnectTimer = null;
             this.connectWebSocket();
-          }, 1500);
+          }, 1200);
         }
       };
 
@@ -506,7 +585,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
         // onclose fires right after
       };
     } catch {
-      // Fallback to Firestore relay only
+      // Fallback to P2P / Firestore relay
     }
   }
 
@@ -520,6 +599,13 @@ export class FirestoreRelayClient implements H2HLinkClient {
     } catch {
       return false;
     }
+  }
+
+  private sendOverP2P(msg: H2HDataMessage, reliable: boolean): boolean {
+    if (!this.isHealthyP2P() || !this.p2p) return false;
+    if (reliable) this.p2p.send(msg);
+    else this.p2p.sendFast(msg);
+    return true;
   }
 
   private handleInboundWsMessage(msg: H2HDataMessage) {
@@ -590,7 +676,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
   }
 
   public isLowLatency(): boolean {
-    return !this.closed && this.wsOpen && this.wsPeerOnline;
+    return !this.closed && (this.isWsPeerOnline() || this.isHealthyP2P());
   }
 
   public send(msg: H2HDataMessage) {
@@ -607,7 +693,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.role === 'host') {
       if (msg.type === 'snapshot') {
         this.latestSnap = msg.snapshot;
-        if (this.sendOverWs(msg)) {
+        if (this.sendOverWs(msg) || this.sendOverP2P(msg, immediate)) {
           return;
         }
       } else if (msg.type === 'fulltime') {
@@ -621,12 +707,15 @@ export class FirestoreRelayClient implements H2HLinkClient {
           homePossessionPct: Math.max(0, Math.min(100, Math.round(msg.summary.homePossessionPct))),
         };
         this.sendOverWs(msg);
+        this.sendOverP2P(msg, true);
       } else if (msg.type === 'leave') {
         this.hostEvSeq += 1;
         this.hostEvType = 'leave';
         this.sendOverWs(msg);
+        this.sendOverP2P(msg, true);
       } else if (msg.type === 'gate_ack') {
         this.sendOverWs(msg);
+        this.sendOverP2P(msg, true);
         return;
       }
       this.scheduleFlush(immediate);
@@ -636,7 +725,8 @@ export class FirestoreRelayClient implements H2HLinkClient {
     // Guest outbound
     if (msg.type === 'input') {
       this.guestSeq = Math.max(this.guestSeq + 1, Math.round(msg.seq ?? 0));
-      if (this.sendOverWs({ type: 'input', input: msg.input, seq: this.guestSeq })) {
+      const payload: H2HDataMessage = { type: 'input', input: msg.input, seq: this.guestSeq };
+      if (this.sendOverWs(payload) || this.sendOverP2P(payload, immediate)) {
         return;
       }
       this.guestMove = {
@@ -660,19 +750,21 @@ export class FirestoreRelayClient implements H2HLinkClient {
       }
       this.scheduleFlush(immediate);
     } else if (msg.type === 'request_powerplay') {
-      if (this.sendOverWs(msg)) return;
+      if (this.sendOverWs(msg) || this.sendOverP2P(msg, true)) return;
       this.guestActSeq += 1;
       this.guestActions.push({ seq: this.guestActSeq, kind: 'powerplay' });
       if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
       this.scheduleFlush(true);
     } else if (msg.type === 'leave') {
       this.sendOverWs(msg);
+      this.sendOverP2P(msg, true);
       this.guestActSeq += 1;
       this.guestActions.push({ seq: this.guestActSeq, kind: 'leave' });
       if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
       this.scheduleFlush(true);
     } else if (msg.type === 'gate_ack') {
       this.sendOverWs(msg);
+      this.sendOverP2P(msg, true);
     }
   }
 
@@ -906,6 +998,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
     this.dirty = false;
     this.wsOpen = false;
     this.wsPeerOnline = false;
+    while (this.wsPeerWaiters.length > 0) {
+      const fn = this.wsPeerWaiters.shift();
+      fn?.(false);
+    }
     if (this.wsReconnectTimer !== null) {
       clearTimeout(this.wsReconnectTimer);
       this.wsReconnectTimer = null;
@@ -921,6 +1017,14 @@ export class FirestoreRelayClient implements H2HLinkClient {
         // ignore
       }
       this.ws = null;
+    }
+    if (this.p2p) {
+      try {
+        this.p2p.close();
+      } catch {
+        // ignore
+      }
+      this.p2p = null;
     }
     if (this.peerUnsub) {
       this.peerUnsub();

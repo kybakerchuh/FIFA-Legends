@@ -1162,11 +1162,10 @@ export default function App() {
     triggerH2HGateProblem,
   ]);
 
-  // Live P2P watchdog: if WebRTC stops delivering packets after unpausing, auto-upgrade to Cloud Relay
+  // Live transport watchdog: ensure Firestore relay status is unlocked if low-latency link isn't delivering
   useEffect(() => {
     if (
       !h2hSession ||
-      h2hSession.rtcClient.isRelayMode() ||
       activeH2HGate ||
       waitingForInitialH2HGate ||
       h2hOpponentDisconnected ||
@@ -1177,16 +1176,17 @@ export default function App() {
 
     const startSnapSeq = lastSnapshotSeqRef.current;
     const startGuestSeq = lastGuestInputSeqRef.current;
-    const delayMs = h2hSession.role === 'guest' ? 1600 : 2200;
+    const delayMs = h2hSession.role === 'guest' ? 1400 : 1800;
 
     const timer = window.setTimeout(() => {
       const cur = h2hSessionRef.current;
-      if (!cur || cur.rtcClient.isRelayMode()) return;
+      if (!cur) return;
+      const lowLatency = cur.rtcClient.isLowLatency ? cur.rtcClient.isLowLatency() : false;
       const stalled =
         cur.role === 'guest'
           ? lastSnapshotSeqRef.current <= startSnapSeq
           : lastGuestInputSeqRef.current <= startGuestSeq;
-      if (stalled) {
+      if (!cur.rtcClient.isRelayMode() || (!lowLatency && stalled)) {
         void enableH2HRelay(cur.roomCode);
       }
     }, delayMs);

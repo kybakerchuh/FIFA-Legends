@@ -42,7 +42,11 @@ async function startServer() {
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 1024,
+    perMessageDeflate: false,
+  });
   const rooms = new Map<string, RelayRoom>();
 
   const broadcastPeerStatus = (room: RelayRoom) => {
@@ -143,6 +147,9 @@ async function startServer() {
     try {
       const reqUrl = new URL(request.url || '/', 'http://localhost');
       if (reqUrl.pathname === '/ws-h2h') {
+        if ('setNoDelay' in socket && typeof socket.setNoDelay === 'function') {
+          socket.setNoDelay(true);
+        }
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });

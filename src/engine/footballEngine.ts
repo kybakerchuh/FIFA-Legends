@@ -152,10 +152,19 @@ export class FootballEngine {
   private aiDecisionTimer = 0;
   private remoteLastSeq = -1;
   private remoteSnapAge = 0;
+  private remoteLastRecvMs = 0;
+  private remoteInterpDelayMs = 42;
+  private remoteRenderClockMs = 0;
+  private remoteTimeline: Array<{
+    recvMs: number;
+    ball: { x: number; y: number; z: number; vx: number; vy: number; vz: number };
+    players: Map<string, { x: number; y: number; vx: number; vy: number; fx: number; fy: number }>;
+  }> = [];
   private remoteBallTarget = { x: PITCH_CX, y: PITCH_CY, z: 0, vx: 0, vy: 0, vz: 0 };
   private remotePlayerTargets = new Map<string, { x: number; y: number; vx: number; vy: number }>();
   private remotePrevOwner: string | null = null;
   private remotePrevP2Id: string | null = null;
+  private guestIdleTimer = 0;
 
   constructor(opts: FootballEngineOptions) {
     this.opts = opts;
@@ -1278,6 +1287,7 @@ export class FootballEngine {
     isPaused = false
   ) {
     const dt = Math.min(0.04, Math.max(0.004, dtRaw));
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const prevPhase = this.stats.phase;
     const isFirstSnap = this.remoteLastSeq < 0;
     const isNewSnap = snap.seq !== this.remoteLastSeq;
@@ -1303,9 +1313,20 @@ export class FootballEngine {
     }
 
     if (isNewSnap) {
+      if (this.remoteLastRecvMs > 0 && !isResetEdge) {
+        const gapMs = Math.max(14, Math.min(240, nowMs - this.remoteLastRecvMs));
+        const targetDelay = Math.max(32, Math.min(165, gapMs * 1.25));
+        this.remoteInterpDelayMs = this.remoteInterpDelayMs * 0.8 + targetDelay * 0.2;
+      }
+      this.remoteLastRecvMs = nowMs;
       this.remoteLastSeq = snap.seq;
       this.remoteSnapAge = 0;
       this.remotePrevP2Id = snap.p2Id;
+
+      if (isResetEdge || this.remoteRenderClockMs === 0 || isPaused) {
+        if (isResetEdge) this.remoteTimeline = [];
+        this.remoteRenderClockMs = nowMs - this.remoteInterpDelayMs;
+      }
 
       // Trigger goal celebration audio, confetti & net ripple on phase edge
       if (prevPhase !== 'goal' && snap.stats.phase === 'goal') {
@@ -1349,16 +1370,49 @@ export class FootballEngine {
       this.ball.ownerId = snap.ball.ownerId;
       this.ball.lastTouchTeam = snap.ball.lastTouchTeam;
 
+      const framePlayers = new Map<
+        string,
+        { x: number; y: number; vx: number; vy: number; fx: number; fy: number }
+      >();
       const byId = new Map<string, H2HSnapshot['players'][number]>();
       for (const row of snap.players) {
         byId.set(row[0], row);
+        framePlayers.set(row[0], {
+          x: Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, row[1])),
+          y: Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, row[2])),
+          vx: row[3],
+          vy: row[4],
+          fx: row[5],
+          fy: row[6],
+        });
+      }
+
+      this.remoteTimeline.push({
+        recvMs: nowMs,
+        ball: {
+          x: snap.ball.x,
+          y: snap.ball.y,
+          z: snap.ball.z,
+          vx: snap.ball.vx,
+          vy: snap.ball.vy,
+          vz: snap.ball.vz,
+        },
+        players: framePlayers,
+      });
+      if (this.remoteTimeline.length > 5) {
+        this.remoteTimeline.shift();
       }
 
       this.players.forEach((p) => {
         const row = byId.get(p.id);
         if (!row) return;
         const [, tx, ty, vx, vy, fx, fy, stamina, tackleT, stunT, kickC, skillT] = row;
-        this.remotePlayerTargets.set(p.id, { x: tx, y: ty, vx, vy });
+        this.remotePlayerTargets.set(p.id, {
+          x: Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, tx)),
+          y: Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, ty)),
+          vx,
+          vy,
+        });
         const localSteering =
           p.id === snap.p2Id &&
           !isPaused &&
@@ -1380,8 +1434,6 @@ export class FootballEngine {
         if (!localSteering) {
           p.facingX = fx;
           p.facingY = fy;
-        }
-        if (!localSteering) {
           p.stamina = stamina;
         }
         p.tackleTimer = tackleT;
@@ -1397,25 +1449,57 @@ export class FootballEngine {
       this.stats.clockSec = Math.min(this.opts.halfDurationSec, this.stats.clockSec + dt);
     }
 
-    // Advance snapshot age for bounded dead-reckoning between packets
+    // Advance interpolation clock smoothly toward (latestRecvMs - remoteInterpDelayMs)
     if (!isPaused) {
       this.remoteSnapAge = Math.min(0.65, this.remoteSnapAge + dt);
+      const latestFrame = this.remoteTimeline[this.remoteTimeline.length - 1];
+      if (latestFrame) {
+        this.remoteRenderClockMs += dt * 1000;
+        const desiredClock = latestFrame.recvMs - this.remoteInterpDelayMs;
+        const clockDiff = desiredClock - this.remoteRenderClockMs;
+        if (Math.abs(clockDiff) > 260) {
+          this.remoteRenderClockMs = desiredClock;
+        } else {
+          this.remoteRenderClockMs += clockDiff * Math.min(1, dt * 4.5);
+        }
+      }
     }
-    const canDeadReckonRemote = !isPaused && this.remoteSnapAge < 0.26;
-    const canDeadReckonBall = !isPaused && this.remoteSnapAge < 0.45;
-    const remoteDamp = this.remoteSnapAge > 0.09 ? Math.pow(0.05, dt) : 1;
+
+    // Locate interpolation bracket [frameA, frameB] for buffered playback
+    const timeline = this.remoteTimeline;
+    let frameA = timeline[timeline.length - 1] ?? null;
+    let frameB = frameA;
+    let interpT = 0;
+    let extrapSec = 0;
+
+    if (timeline.length >= 2) {
+      const renderMs = this.remoteRenderClockMs;
+      if (renderMs <= timeline[0].recvMs) {
+        frameA = timeline[0];
+        frameB = timeline[0];
+      } else if (renderMs >= timeline[timeline.length - 1].recvMs) {
+        frameA = timeline[timeline.length - 1];
+        frameB = frameA;
+        extrapSec = Math.min(0.085, Math.max(0, (renderMs - frameA.recvMs) / 1000));
+      } else {
+        for (let i = 0; i < timeline.length - 1; i++) {
+          if (renderMs >= timeline[i].recvMs && renderMs <= timeline[i + 1].recvMs) {
+            frameA = timeline[i];
+            frameB = timeline[i + 1];
+            const span = Math.max(1, frameB.recvMs - frameA.recvMs);
+            interpT = Math.max(0, Math.min(1, (renderMs - frameA.recvMs) / span));
+            break;
+          }
+        }
+      }
+    }
+
+    const latestFrame = timeline[timeline.length - 1] ?? null;
 
     // Reconcile players every render frame without fighting local RTT prediction
     this.players.forEach((p) => {
       const target = this.remotePlayerTargets.get(p.id);
       if (!target) return;
-
-      if (!isNewSnap && canDeadReckonRemote && this.stats.phase === 'playing') {
-        target.vx *= remoteDamp;
-        target.vy *= remoteDamp;
-        target.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, target.x + target.vx * dt));
-        target.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, target.y + target.vy * dt));
-      }
 
       const canLocalPredict =
         !isPaused &&
@@ -1443,11 +1527,13 @@ export class FootballEngine {
         const accel = 1850;
 
         if (mag > 0.05) {
+          this.guestIdleTimer = 0;
           p.vx += (nx * maxSpeed - p.vx) * Math.min(1, (accel * dt) / maxSpeed);
           p.vy += (ny * maxSpeed - p.vy) * Math.min(1, (accel * dt) / maxSpeed);
           p.facingX = nx;
           p.facingY = ny;
         } else {
+          this.guestIdleTimer += dt;
           p.vx *= Math.pow(0.0015, dt);
           p.vy *= Math.pow(0.0015, dt);
         }
@@ -1455,45 +1541,83 @@ export class FootballEngine {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
 
-        const dx = target.x - p.x;
-        const dy = target.y - p.y;
+        // Soft separation from other players so Guest doesn't walk through defenders and snap back
+        for (let i = 0; i < this.players.length; i++) {
+          const other = this.players[i];
+          if (other.id === p.id) continue;
+          const sdx = p.x - other.x;
+          const sdy = p.y - other.y;
+          const sd = Math.hypot(sdx, sdy);
+          const minSep = 25;
+          if (sd > 0.01 && sd < minSep) {
+            const push = (minSep - sd) * 0.45;
+            p.x += (sdx / sd) * push;
+            p.y += (sdy / sd) * push;
+          }
+        }
+
+        const authState = latestFrame?.players.get(p.id) ?? target;
+        const dx = authState.x - p.x;
+        const dy = authState.y - p.y;
         const err = Math.hypot(dx, dy);
         if (isResetEdge || err > 280) {
-          p.x = target.x;
-          p.y = target.y;
+          p.x = authState.x;
+          p.y = authState.y;
         } else if (mag > 0.05 && !switchedControlled) {
           // Project discrepancy along travel direction so RTT lead isn't dragged backward
           const along = dx * nx + dy * ny;
           const perpX = dx - along * nx;
           const perpY = dy - along * ny;
-          const perpAlpha = 1 - Math.exp(-3.5 * dt);
+          const perpAlpha = 1 - Math.exp(-4.0 * dt);
           p.x += perpX * perpAlpha;
           p.y += perpY * perpAlpha;
 
-          if (along > 12) {
-            const catchAlpha = 1 - Math.exp(-5.5 * dt);
-            p.x += nx * along * catchAlpha;
-            p.y += ny * along * catchAlpha;
-          } else if (along < -180) {
-            const excess = along + 145;
-            const pullAlpha = 1 - Math.exp(-5.0 * dt);
+          const maxForwardLead = maxSpeed * 0.25 + 48;
+          if (along > 18) {
+            const catchAlpha = 1 - Math.exp(-4.8 * dt);
+            p.x += nx * (along - 12) * catchAlpha;
+            p.y += ny * (along - 12) * catchAlpha;
+          } else if (along < -maxForwardLead) {
+            const excess = along + maxForwardLead;
+            const pullAlpha = 1 - Math.exp(-3.0 * dt);
             p.x += nx * excess * pullAlpha;
             p.y += ny * excess * pullAlpha;
           }
-        } else if (this.remoteSnapAge < 0.25) {
-          const idleAlpha = 1 - Math.exp(-7.5 * dt);
+        } else if (this.guestIdleTimer > 0.18 && err > 6) {
+          // Wait briefly after releasing keys for RTT round-trip before gently gliding to authoritative stop position
+          const idleAlpha = 1 - Math.exp(-5.0 * dt);
           p.x += dx * idleAlpha;
           p.y += dy * idleAlpha;
         }
       } else {
-        const dx = target.x - p.x;
-        const dy = target.y - p.y;
+        // Remote AI / opponent players: smooth buffered interpolation between two real snapshots
+        let sampleX = target.x;
+        let sampleY = target.y;
+        if (frameA && frameB) {
+          const pA = frameA.players.get(p.id);
+          const pB = frameB.players.get(p.id);
+          if (pA && pB && frameA !== frameB) {
+            sampleX = pA.x + (pB.x - pA.x) * interpT;
+            sampleY = pA.y + (pB.y - pA.y) * interpT;
+            p.facingX = pA.fx + (pB.fx - pA.fx) * interpT;
+            p.facingY = pA.fy + (pB.fy - pA.fy) * interpT;
+          } else if (pA) {
+            const dampFactor = extrapSec > 0 ? (1 - Math.exp(-9 * extrapSec)) / 9 : 0;
+            sampleX = pA.x + pA.vx * dampFactor;
+            sampleY = pA.y + pA.vy * dampFactor;
+          }
+        }
+        sampleX = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, sampleX));
+        sampleY = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, sampleY));
+
+        const dx = sampleX - p.x;
+        const dy = sampleY - p.y;
         const err = Math.hypot(dx, dy);
         if (isResetEdge || err > 260) {
-          p.x = target.x;
-          p.y = target.y;
+          p.x = sampleX;
+          p.y = sampleY;
         } else {
-          const blend = 1 - Math.exp(-13 * dt);
+          const blend = 1 - Math.exp(-20 * dt);
           p.x += dx * blend;
           p.y += dy * blend;
         }
@@ -1504,7 +1628,7 @@ export class FootballEngine {
       p.stride += Math.hypot(p.vx, p.vy) * dt * 0.045;
     });
 
-    // Reconcile ball smoothly: foot-lock when dribbled, damped extrapolation when free
+    // Reconcile ball smoothly: foot-lock when dribbled, buffered interpolation when free
     const owner =
       this.ball.ownerId && this.stats.phase !== 'goal'
         ? this.players.find((pl) => pl.id === this.ball.ownerId)
@@ -1530,46 +1654,50 @@ export class FootballEngine {
       this.ball.vz = 0;
       this.ball.trail = [];
     } else {
-      if (!isNewSnap && canDeadReckonBall) {
-        const bt = this.remoteBallTarget;
-        bt.x += bt.vx * dt;
-        bt.y += bt.vy * dt;
-        bt.z += bt.vz * dt;
-        bt.vz -= 540 * dt;
-        if (bt.z <= 0) {
-          bt.z = 0;
-          bt.vz = Math.abs(bt.vz) > 45 ? -bt.vz * 0.56 : 0;
-          bt.vx *= Math.pow(0.24, dt);
-          bt.vy *= Math.pow(0.24, dt);
+      let bx = this.remoteBallTarget.x;
+      let by = this.remoteBallTarget.y;
+      let bz = this.remoteBallTarget.z;
+      let bvx = this.remoteBallTarget.vx;
+      let bvy = this.remoteBallTarget.vy;
+      let bvz = this.remoteBallTarget.vz;
+
+      if (frameA && frameB) {
+        if (frameA !== frameB) {
+          const ba = frameA.ball;
+          const bb = frameB.ball;
+          bx = ba.x + (bb.x - ba.x) * interpT;
+          by = ba.y + (bb.y - ba.y) * interpT;
+          bz = ba.z + (bb.z - ba.z) * interpT;
+          bvx = ba.vx + (bb.vx - ba.vx) * interpT;
+          bvy = ba.vy + (bb.vy - ba.vy) * interpT;
+          bvz = ba.vz + (bb.vz - ba.vz) * interpT;
         } else {
-          bt.vx *= Math.pow(0.72, dt);
-          bt.vy *= Math.pow(0.72, dt);
-        }
-        if (bt.y < PITCH_T + 8) {
-          bt.y = PITCH_T + 8;
-          bt.vy = Math.abs(bt.vy) * 0.72;
-        } else if (bt.y > PITCH_B - 8) {
-          bt.y = PITCH_B - 8;
-          bt.vy = -Math.abs(bt.vy) * 0.72;
+          const ba = frameA.ball;
+          const dampFactor = extrapSec > 0 ? (1 - Math.exp(-6 * extrapSec)) / 6 : 0;
+          bx = ba.x + ba.vx * dampFactor;
+          by = Math.max(PITCH_T + 8, Math.min(PITCH_B - 8, ba.y + ba.vy * dampFactor));
+          bz = Math.max(0, ba.z + ba.vz * dampFactor);
+          bvx = ba.vx;
+          bvy = ba.vy;
+          bvz = ba.vz;
         }
       }
 
-      const bt = this.remoteBallTarget;
-      const ballJump = Math.hypot(bt.x - this.ball.x, bt.y - this.ball.y);
+      const ballJump = Math.hypot(bx - this.ball.x, by - this.ball.y);
       if (isResetEdge || ballJump > 260) {
-        this.ball.x = bt.x;
-        this.ball.y = bt.y;
-        this.ball.z = bt.z;
+        this.ball.x = bx;
+        this.ball.y = by;
+        this.ball.z = bz;
         this.ball.trail = [];
       } else {
-        const alpha = 1 - Math.exp(-15 * dt);
-        this.ball.x += (bt.x - this.ball.x) * alpha;
-        this.ball.y += (bt.y - this.ball.y) * alpha;
-        this.ball.z += (bt.z - this.ball.z) * alpha;
+        const alpha = 1 - Math.exp(-22 * dt);
+        this.ball.x += (bx - this.ball.x) * alpha;
+        this.ball.y += (by - this.ball.y) * alpha;
+        this.ball.z += (bz - this.ball.z) * alpha;
       }
-      this.ball.vx = bt.vx;
-      this.ball.vy = bt.vy;
-      this.ball.vz = bt.vz;
+      this.ball.vx = bvx;
+      this.ball.vy = bvy;
+      this.ball.vz = bvz;
 
       if (Math.hypot(this.ball.vx, this.ball.vy) > 120) {
         this.ball.trail.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z });
