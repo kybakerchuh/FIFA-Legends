@@ -35,6 +35,7 @@ export const OstQuestionModal: React.FC<OstQuestionModalProps> = ({
   const answered = selectedIdx !== null;
   const isCorrect = selectedIdx === question.correctIndex;
   const topicMeta = OST_TOPICS.find((t) => t.id === question.topic);
+  const useSingleColChoices = question.choices.some((c) => c.trim().length > 26);
 
   const handleSelect = (idx: number) => {
     if (answered) return;
@@ -64,14 +65,14 @@ export const OstQuestionModal: React.FC<OstQuestionModalProps> = ({
         </div>
 
         {/* Question Prompt */}
-        <h3 className="text-lg sm:text-xl font-semibold text-white leading-snug mb-3">
+        <h3 className="text-lg sm:text-xl font-semibold text-white leading-snug mb-3 break-words">
           {question.prompt}
         </h3>
 
         {/* Main Math Expression */}
         {question.math && (
-          <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-3 mb-4 text-center text-xl sm:text-2xl font-semibold text-amber-200 overflow-x-auto">
-            <MathExpr expr={question.math} />
+          <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-3 mb-4 text-center text-xl sm:text-2xl font-semibold text-amber-200 break-words">
+            <MathExpr expr={question.math} inline={false} />
           </div>
         )}
 
@@ -79,7 +80,7 @@ export const OstQuestionModal: React.FC<OstQuestionModalProps> = ({
         {question.diagram && <QuestionDiagram spec={question.diagram} />}
 
         {/* Choices */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4">
+        <div className={`grid gap-2.5 mt-4 ${useSingleColChoices ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
           {question.choices.map((choice, idx) => {
             const letter = String.fromCharCode(65 + idx);
             let btnClass =
@@ -100,12 +101,12 @@ export const OstQuestionModal: React.FC<OstQuestionModalProps> = ({
                 key={idx}
                 onClick={() => handleSelect(idx)}
                 disabled={answered}
-                className={`text-left px-4 py-3 rounded-xl border transition-all flex items-center gap-3 min-h-[52px] ${btnClass}`}
+                className={`w-full min-w-0 text-left px-4 py-3 rounded-xl border transition-all flex items-start gap-3 min-h-[52px] ${btnClass}`}
               >
-                <span className="font-mono text-xs font-bold w-6 h-6 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
+                <span className="font-mono text-xs font-bold w-6 h-6 mt-0.5 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
                   {letter}
                 </span>
-                <span className="text-sm sm:text-base font-medium leading-snug">
+                <span className="flex-1 min-w-0 break-words whitespace-normal text-sm sm:text-base font-medium leading-relaxed">
                   <MathExpr expr={choice} />
                 </span>
               </button>

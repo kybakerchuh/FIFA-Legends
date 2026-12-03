@@ -214,17 +214,23 @@ export const PenaltyShootout: React.FC<PenaltyShootoutProps> = ({
         <div className="font-menu text-xs text-cyan-300 font-bold mb-2">
           {topicMeta?.title ?? question.topic}
         </div>
-        <h3 className="text-lg sm:text-xl font-semibold text-white mb-3">{question.prompt}</h3>
+        <h3 className="text-lg sm:text-xl font-semibold text-white mb-3 break-words">{question.prompt}</h3>
 
         {question.math && (
-          <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-3 mb-4 text-center text-xl font-semibold text-amber-200 overflow-x-auto">
-            <MathExpr expr={question.math} />
+          <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-3 mb-4 text-center text-xl font-semibold text-amber-200 break-words">
+            <MathExpr expr={question.math} inline={false} />
           </div>
         )}
 
         {question.diagram && <QuestionDiagram spec={question.diagram} />}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4">
+        <div
+          className={`grid gap-2.5 mt-4 ${
+            question.choices.some((c) => c.trim().length > 26)
+              ? 'grid-cols-1'
+              : 'grid-cols-1 sm:grid-cols-2'
+          }`}
+        >
           {question.choices.map((c, idx) => {
             const letter = String.fromCharCode(65 + idx);
             let cls = 'bg-indigo-900/70 hover:bg-indigo-800 border-indigo-700 text-white';
@@ -239,12 +245,12 @@ export const PenaltyShootout: React.FC<PenaltyShootoutProps> = ({
                 type="button"
                 disabled={answered}
                 onClick={() => handleAnswer(idx)}
-                className={`text-left px-4 py-3 rounded-xl border transition-all flex items-center gap-3 min-h-[52px] ${cls}`}
+                className={`w-full min-w-0 text-left px-4 py-3 rounded-xl border transition-all flex items-start gap-3 min-h-[52px] ${cls}`}
               >
-                <span className="font-mono text-xs font-bold w-6 h-6 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
+                <span className="font-mono text-xs font-bold w-6 h-6 mt-0.5 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
                   {letter}
                 </span>
-                <span className="text-sm font-medium">
+                <span className="flex-1 min-w-0 break-words whitespace-normal text-sm font-medium leading-relaxed">
                   <MathExpr expr={c} />
                 </span>
               </button>

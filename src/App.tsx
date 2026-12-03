@@ -1477,7 +1477,7 @@ export default function App() {
                                 : 'bg-[#0b1332]/85 border-indigo-800/80 text-indigo-100 hover:border-indigo-500'
                             }`}
                           >
-                            <div className="font-menu text-xs font-bold truncate">{topic.shortTitle}</div>
+                            <div className="font-menu text-xs font-bold leading-snug break-words">{topic.shortTitle}</div>
                             <div className="text-[11px] text-indigo-300/80 font-mono tabular-nums mt-0.5">
                               {topic.id === 'all'
                                 ? `${OST_QUESTIONS.length} Questions`
@@ -1741,7 +1741,7 @@ export default function App() {
                             }`}
                           >
                             <div className="font-menu font-bold">Tier {st.tier + 1}</div>
-                            <div className="truncate mt-0.5">{st.tierName.split(': ')[1]}</div>
+                            <div className="leading-snug break-words mt-0.5">{st.tierName.split(': ')[1]}</div>
                           </div>
                         );
                       })}
@@ -2308,16 +2308,23 @@ export default function App() {
               </span>
             </div>
 
-            <h3 className="text-lg font-semibold text-white">{simDuel.question.prompt}</h3>
+            <h3 className="text-lg font-semibold text-white break-words">{simDuel.question.prompt}</h3>
 
             {simDuel.question.math && (
-              <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-3 text-center text-xl font-semibold text-amber-200 overflow-x-auto">
-                <MathExpr expr={simDuel.question.math} />
+              <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-3 text-center text-xl font-semibold text-amber-200 break-words">
+                <MathExpr expr={simDuel.question.math} inline={false} />
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div
+              className={`grid gap-2.5 ${
+                simDuel.question.choices.some((c) => c.trim().length > 26)
+                  ? 'grid-cols-1'
+                  : 'grid-cols-1 sm:grid-cols-2'
+              }`}
+            >
               {simDuel.question.choices.map((c, idx) => {
+                const letter = String.fromCharCode(65 + idx);
                 const answered = simDuel.selectedIdx !== null;
                 let cls = 'bg-indigo-900/70 hover:bg-indigo-800 border-indigo-700 text-white';
                 if (answered) {
@@ -2345,9 +2352,14 @@ export default function App() {
                           : null
                       );
                     }}
-                    className={`text-left px-3.5 py-3 rounded-xl border text-sm font-medium transition-colors ${cls}`}
+                    className={`w-full min-w-0 text-left px-3.5 py-3 rounded-xl border text-sm font-medium transition-colors flex items-start gap-3 min-h-[52px] ${cls}`}
                   >
-                    <MathExpr expr={c} />
+                    <span className="font-mono text-xs font-bold w-6 h-6 mt-0.5 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
+                      {letter}
+                    </span>
+                    <span className="flex-1 min-w-0 break-words whitespace-normal leading-relaxed">
+                      <MathExpr expr={c} />
+                    </span>
                   </button>
                 );
               })}

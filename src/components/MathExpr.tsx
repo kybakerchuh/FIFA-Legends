@@ -133,13 +133,13 @@ export const MathExpr: React.FC<MathExprProps> = ({ expr, className = '', inline
 
   return (
     <Wrapper
-      className={`inline-flex flex-wrap items-center gap-y-1 leading-normal ${className}`}
+      className={`${inline ? 'inline' : 'block'} max-w-full break-words leading-relaxed ${className}`}
       style={{ fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif" }}
     >
       {tokens.map((tok, idx) => {
         if (tok.type === 'text') {
           return (
-            <span key={idx} className="whitespace-pre-wrap">
+            <span key={idx} className="whitespace-normal break-words">
               {formatTextSegment(tok.value)}
             </span>
           );
@@ -148,7 +148,7 @@ export const MathExpr: React.FC<MathExprProps> = ({ expr, className = '', inline
           return (
             <span
               key={idx}
-              className="inline-flex flex-col items-center justify-center align-middle mx-1.5 my-0.5 text-[0.92em] leading-none"
+              className="inline-flex flex-col items-center justify-center align-middle mx-1 my-0.5 text-[0.92em] leading-none whitespace-nowrap"
               aria-label={`${tok.num} over ${tok.den}`}
             >
               <span className="px-1.5 pb-0.5 border-b-[1.5px] border-current text-center min-w-[1.25em]">
@@ -162,7 +162,7 @@ export const MathExpr: React.FC<MathExprProps> = ({ expr, className = '', inline
         }
         if (tok.type === 'sup') {
           return (
-            <span key={idx} className="inline-flex items-baseline">
+            <span key={idx} className="inline whitespace-nowrap">
               {tok.base && (
                 <span className={/^[a-zA-Z]$/.test(tok.base) ? 'italic font-serif font-medium' : ''}>
                   {tok.base}
@@ -175,7 +175,7 @@ export const MathExpr: React.FC<MathExprProps> = ({ expr, className = '', inline
           );
         }
         return (
-          <span key={idx} className="inline-flex items-baseline">
+          <span key={idx} className="inline whitespace-nowrap">
             {tok.base}
             <sub className="text-[0.72em] leading-none -bottom-[0.2em] relative font-semibold ml-[0.5px]">
               <MathExpr expr={tok.sub} />

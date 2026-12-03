@@ -35,6 +35,7 @@ export const OstDrillView: React.FC<OstDrillViewProps> = ({
   const question: OstQuestion = pool[index % pool.length];
   const answered = selectedChoice !== null;
   const topicMeta = OST_TOPICS.find((t) => t.id === question.topic);
+  const useSingleColChoices = question.choices.some((c) => c.trim().length > 26);
 
   const handleChoose = (idx: number) => {
     if (answered) return;
@@ -86,7 +87,7 @@ export const OstDrillView: React.FC<OstDrillViewProps> = ({
                   : 'bg-[#14204a] border-indigo-700/80 text-indigo-100 hover:border-indigo-500'
               }`}
             >
-              <div className="font-menu font-bold text-sm truncate">{topic.shortTitle}</div>
+              <div className="font-menu font-bold text-sm leading-snug break-words">{topic.shortTitle}</div>
               <div className="text-[11px] text-indigo-300/80 font-mono tabular-nums mt-1">
                 {count} Questions
               </div>
@@ -102,19 +103,19 @@ export const OstDrillView: React.FC<OstDrillViewProps> = ({
           <span className="font-mono tabular-nums">ID: {question.id.toUpperCase()}</span>
         </div>
 
-        <h3 className="text-lg sm:text-xl font-semibold text-white mb-3 leading-snug">
+        <h3 className="text-lg sm:text-xl font-semibold text-white mb-3 leading-snug break-words">
           {question.prompt}
         </h3>
 
         {question.math && (
-          <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-4 mb-4 text-center text-xl sm:text-2xl font-semibold text-amber-200 overflow-x-auto">
-            <MathExpr expr={question.math} />
+          <div className="bg-[#0b1332] border border-indigo-800 rounded-xl px-4 py-4 mb-4 text-center text-xl sm:text-2xl font-semibold text-amber-200 break-words">
+            <MathExpr expr={question.math} inline={false} />
           </div>
         )}
 
         {question.diagram && <QuestionDiagram spec={question.diagram} />}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+        <div className={`grid gap-3 mt-4 ${useSingleColChoices ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
           {question.choices.map((choice, idx) => {
             const letter = String.fromCharCode(65 + idx);
             let cls = 'bg-indigo-900/70 hover:bg-indigo-800 border-indigo-700 text-white';
@@ -129,12 +130,12 @@ export const OstDrillView: React.FC<OstDrillViewProps> = ({
                 type="button"
                 disabled={answered}
                 onClick={() => handleChoose(idx)}
-                className={`text-left px-4 py-3.5 rounded-xl border transition-all flex items-center gap-3 min-h-[54px] ${cls}`}
+                className={`w-full min-w-0 text-left px-4 py-3.5 rounded-xl border transition-all flex items-start gap-3 min-h-[54px] ${cls}`}
               >
-                <span className="font-mono text-xs font-bold w-6 h-6 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
+                <span className="font-mono text-xs font-bold w-6 h-6 mt-0.5 rounded-md bg-[#0b1332]/80 flex items-center justify-center shrink-0">
                   {letter}
                 </span>
-                <span className="text-sm sm:text-base font-medium">
+                <span className="flex-1 min-w-0 break-words whitespace-normal text-sm sm:text-base font-medium leading-relaxed">
                   <MathExpr expr={choice} />
                 </span>
               </button>
