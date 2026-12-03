@@ -329,10 +329,31 @@ export async function respondH2HGate(
         correct: Boolean(update.correct),
         accepted: effectiveAccepted,
       };
-      await setDoc(ackRef, {
-        ...payload,
-        updatedAt: serverTimestamp(),
-      });
+      if (effectiveAccepted) {
+        try {
+          await updateDoc(ackRef, {
+            done: payload.done,
+            correct: payload.correct,
+            accepted: payload.accepted,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (updateErr) {
+          const errMsg = updateErr instanceof Error ? updateErr.message.toLowerCase() : String(updateErr).toLowerCase();
+          if (errMsg.includes('not-found') || errMsg.includes('no document to update')) {
+            await setDoc(ackRef, {
+              ...payload,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        await setDoc(ackRef, {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+      }
       writtenAck = payload;
     });
     return writtenAck;
