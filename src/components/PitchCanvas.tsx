@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Gamepad2, Keyboard, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import {
@@ -19,7 +19,8 @@ import {
   WORLD_W,
 } from '../engine/footballEngine';
 import { H2HLinkClient } from '../multiplayer/webrtcClient';
-import { H2HRole, H2HSnapshot, KitDef, MatchConfig, MatchSummary, SquadUpgrades, TeamDef } from '../types/game';
+import { H2HRole, H2HSnapshot, KitDef, MatchConfig, MatchSummary, SquadUpgrades } from '../types/game';
+import { isLightKitColor, resolveContrastAwayTeam, ResolvedTeamKit } from '../utils/kitContrast';
 
 interface PitchCanvasProps {
   config: MatchConfig;
@@ -80,6 +81,13 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
 
   const ostStatsRef = useRef(ostSessionStats);
   ostStatsRef.current = ostSessionStats;
+
+  const resolvedAwayTeam = useMemo(
+    () => resolveContrastAwayTeam(homeKit, config.opponent),
+    [homeKit, config.opponent]
+  );
+  const resolvedAwayRef = useRef<ResolvedTeamKit>(resolvedAwayTeam);
+  resolvedAwayRef.current = resolvedAwayTeam;
 
   const [hud, setHud] = useState({
     homeGoals: 0,
@@ -480,7 +488,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          renderPitch(ctx, canvas.width, canvas.height, engine, homeKit, config.opponent, h2hRole);
+          renderPitch(ctx, canvas.width, canvas.height, engine, homeKit, resolvedAwayRef.current, h2hRole);
         }
       }
 
@@ -622,8 +630,14 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
                 : config.opponent.short}
             </span>
             <span
-              className="w-3 h-3 rounded-sm"
-              style={{ backgroundColor: config.opponent.primary }}
+              className="w-3 h-3 rounded-sm border"
+              style={{
+                backgroundColor: resolvedAwayTeam.primary,
+                borderColor: resolvedAwayTeam.isWhiteClashKit
+                  ? resolvedAwayTeam.accent
+                  : 'rgba(255,255,255,0.2)',
+                borderWidth: resolvedAwayTeam.isWhiteClashKit ? '2px' : '1px',
+              }}
             />
           </div>
         </div>
@@ -1090,7 +1104,7 @@ function renderPitch(
   viewH: number,
   engine: FootballEngine,
   homeKit: KitDef,
-  awayTeam: TeamDef,
+  awayTeam: ResolvedTeamKit,
   h2hRole?: H2HRole
 ) {
   ctx.clearRect(0, 0, viewW, viewH);
@@ -1287,7 +1301,7 @@ function drawTacticalRadar(
   viewH: number,
   engine: FootballEngine,
   homeKit: KitDef,
-  awayTeam: TeamDef,
+  awayTeam: ResolvedTeamKit,
   h2hRole?: H2HRole
 ) {
   const rw = 166;
@@ -1345,8 +1359,12 @@ function drawTacticalRadar(
     ctx.beginPath();
     ctx.arc(px, py, 3.2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#070b1a';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle =
+      p.role !== 'gk' && p.team === 'away' && awayTeam.isWhiteClashKit
+        ? awayTeam.accent
+        : '#070b1a';
+    ctx.lineWidth =
+      p.role !== 'gk' && p.team === 'away' && awayTeam.isWhiteClashKit ? 1.4 : 0.8;
     ctx.stroke();
   }
 
@@ -1561,6 +1579,7 @@ function drawPlayer(
   const jerseyColor = isGK ? '#84cc16' : kit.primary;
   const trimColor = isGK ? '#14532d' : kit.secondary;
   const accentColor = isGK ? '#fef08a' : kit.accent;
+  const isWhiteJersey = !isGK && isLightKitColor(jerseyColor);
   const skinDark = shadeHex(p.skinColor, -30);
   const skinLight = shadeHex(p.skinColor, 26);
 
@@ -1591,9 +1610,9 @@ function drawPlayer(
 
     // Folded sock cuff double stripe
     ctx.fillStyle = accentColor;
-    ctx.fillRect(lx - 2.6, ly + 0.7, 5.2, 1.3);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(lx - 2.6, ly + 2.3, 5.2, 0.8);
+    ctx.fillRect(lx - 2.6, ly + 0.7, 5.2, 1.4);
+    ctx.fillStyle = isWhiteJersey ? shadeHex(accentColor, -35) : '#ffffff';
+    ctx.fillRect(lx - 2.6, ly + 2.4, 5.2, 0.9);
 
     // Chunky 3D Football Cleat + White Midsole
     const bx = lx + lookX * 1.8;
@@ -1645,8 +1664,8 @@ function drawPlayer(
   ctx.stroke();
 
   ctx.fillStyle = accentColor;
-  ctx.fillRect(-8.8, 4.2, 7.2, 1.3);
-  ctx.fillRect(1.6, 4.2, 7.2, 1.3);
+  ctx.fillRect(-8.8, isWhiteJersey ? 3.8 : 4.2, 7.2, isWhiteJersey ? 1.8 : 1.3);
+  ctx.fillRect(1.6, isWhiteJersey ? 3.8 : 4.2, 7.2, isWhiteJersey ? 1.8 : 1.3);
 
   // --- ARTICULATED ARMS (BACK/SIDE SWING + WRIST TAPE / GK GLOVES) ---
   const drawArm = (side: -1 | 1, armSwing: number) => {
@@ -1720,10 +1739,15 @@ function drawPlayer(
   ctx.closePath();
   ctx.fill();
 
-  // Subtle vertical jersey stripe texture
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+  // Subtle vertical jersey stripe texture + side accent panels for white kits
+  ctx.fillStyle = isWhiteJersey ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.11)';
   ctx.fillRect(-5.2, -14.5, 2.4, 14.5);
   ctx.fillRect(2.8, -14.5, 2.4, 14.5);
+  if (isWhiteJersey) {
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(-9.6, -13.4, 1.6, 13.0);
+    ctx.fillRect(8.0, -13.4, 1.6, 13.0);
+  }
 
   // V-neck collar & subtle rim seam
   ctx.fillStyle = accentColor;
@@ -1737,9 +1761,9 @@ function drawPlayer(
   ctx.closePath();
   ctx.fill();
 
-  // Subtle shoulder ambient shadow
-  ctx.strokeStyle = 'rgba(8, 15, 28, 0.24)';
-  ctx.lineWidth = 0.8;
+  // Subtle shoulder ambient shadow (or crisp torso rim for white clash jerseys)
+  ctx.strokeStyle = isWhiteJersey ? 'rgba(15, 23, 42, 0.22)' : 'rgba(8, 15, 28, 0.24)';
+  ctx.lineWidth = isWhiteJersey ? 1.0 : 0.8;
   ctx.beginPath();
   ctx.moveTo(-10.6, -14.0);
   ctx.quadraticCurveTo(0, -16.2, 10.6, -14.0);
@@ -1747,7 +1771,7 @@ function drawPlayer(
 
   if (facingBack) {
     // Bold readable back-of-shirt number
-    ctx.fillStyle = isGK ? '#0f172a' : '#ffffff';
+    ctx.fillStyle = isGK ? '#0f172a' : isWhiteJersey ? shadeHex(accentColor, -20) : '#ffffff';
     ctx.font = 'bold 9.5px Outfit, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(String(p.number), 0, -3.5);
@@ -1757,12 +1781,16 @@ function drawPlayer(
     ctx.beginPath();
     ctx.arc(4.6 - lookX * 1.4, -8.8, 2.0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = trimColor;
+    ctx.fillStyle = isWhiteJersey ? '#ffffff' : trimColor;
     ctx.beginPath();
-    ctx.arc(4.6 - lookX * 1.4, -8.8, 1.1, 0, Math.PI * 2);
+    ctx.arc(4.6 - lookX * 1.4, -8.8, 1.0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = isGK ? '#0f172a' : 'rgba(255,255,255,0.92)';
+    ctx.fillStyle = isGK
+      ? '#0f172a'
+      : isWhiteJersey
+      ? shadeHex(accentColor, -20)
+      : 'rgba(255,255,255,0.92)';
     ctx.font = 'bold 7.5px IBM Plex Mono, monospace';
     ctx.textAlign = 'center';
     ctx.fillText(String(p.number), -lookX * 1.5, -2.8);

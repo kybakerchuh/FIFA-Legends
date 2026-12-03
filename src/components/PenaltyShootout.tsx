@@ -3,6 +3,7 @@ import { CheckCircle2, Trophy, XCircle } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { OST_TOPICS, pickNextQuestion } from '../data/ostQuestions';
 import { KitDef, MatchSummary, OstQuestion, TeamDef, TopicId } from '../types/game';
+import { resolveContrastAwayTeam } from '../utils/kitContrast';
 import { MathExpr, RichMathText } from './MathExpr';
 import { QuestionDiagram } from './QuestionDiagram';
 
@@ -42,6 +43,7 @@ export const PenaltyShootout: React.FC<PenaltyShootoutProps> = ({
   const totalRounds = 5;
   const answered = selectedIdx !== null;
   const topicMeta = OST_TOPICS.find((t) => t.id === question.topic);
+  const resolvedOpponent = resolveContrastAwayTeam(homeKit, opponent);
 
   const handleAnswer = (idx: number) => {
     if (answered) return;
@@ -155,7 +157,16 @@ export const PenaltyShootout: React.FC<PenaltyShootoutProps> = ({
           <div className="space-y-1.5 text-right">
             <div className="flex items-center justify-end gap-2">
               <span className="font-menu font-bold text-sm text-white">{opponent.name}</span>
-              <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: opponent.primary }} />
+              <span
+                className="w-3 h-3 rounded-sm border"
+                style={{
+                  backgroundColor: resolvedOpponent.primary,
+                  borderColor: resolvedOpponent.isWhiteClashKit
+                    ? resolvedOpponent.accent
+                    : 'rgba(255,255,255,0.2)',
+                  borderWidth: resolvedOpponent.isWhiteClashKit ? '2px' : '1px',
+                }}
+              />
             </div>
             <div className="flex justify-end gap-1.5">
               {awayResults.map((res, i) => (
