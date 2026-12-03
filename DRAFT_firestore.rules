@@ -167,6 +167,16 @@ service cloud.firestore {
         && g.guestAccepted is bool;
     }
 
+    function isValidH2HGateAck(a) {
+      return a is map
+        && a.keys().hasAll(['roundId', 'done', 'correct', 'accepted'])
+        && a.keys().hasOnly(['roundId', 'done', 'correct', 'accepted'])
+        && a.roundId is int && a.roundId >= 0 && a.roundId <= 100
+        && a.done is bool
+        && a.correct is bool
+        && a.accepted is bool;
+    }
+
     function isValidHostRelay(r) {
       return r is map
         && r.keys().hasAll(['seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary'])
@@ -213,7 +223,7 @@ service cloud.firestore {
           'roomCode', 'hostUid', 'hostName', 'hostKitId', 'hostUpgrades',
           'guestUid', 'guestName', 'guestKitId', 'topicId', 'halfDurationSec',
           'status', 'offerSdp', 'answerSdp', 'hostIce', 'guestIce', 'gate',
-          'hostRelay', 'guestRelay', 'createdAt', 'updatedAt'
+          'hostGateAck', 'guestGateAck', 'hostRelay', 'guestRelay', 'createdAt', 'updatedAt'
         ])
         && isValidRoomCode(data.roomCode)
         && isValidId(data.hostUid)
@@ -235,6 +245,8 @@ service cloud.firestore {
         && isValidIceList(data.hostIce)
         && isValidIceList(data.guestIce)
         && isValidH2HGate(data.gate)
+        && (!('hostGateAck' in data) || isValidH2HGateAck(data.hostGateAck))
+        && (!('guestGateAck' in data) || isValidH2HGateAck(data.guestGateAck))
         && (!('hostRelay' in data) || isValidHostRelay(data.hostRelay))
         && (!('guestRelay' in data) || isValidGuestRelay(data.guestRelay))
         && data.createdAt is timestamp
@@ -308,6 +320,8 @@ service cloud.firestore {
         && incoming().guestKitId == ''
         && incoming().status == 'waiting'
         && incoming().answerSdp == ''
+        && !('hostGateAck' in incoming())
+        && !('guestGateAck' in incoming())
         && !('hostRelay' in incoming())
         && !('guestRelay' in incoming())
         && incoming().gate.roundId == 0
@@ -381,6 +395,19 @@ service cloud.firestore {
             && incoming().gate.guestCorrect == false
             && incoming().gate.guestAccepted == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['gate', 'updatedAt'])
+          )
+          // Action: HostGateAck (contention-free host completion/acceptance for active round)
+          || (
+            request.auth.uid == existing().hostUid
+            && incoming().hostGateAck.roundId == existing().gate.roundId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostGateAck', 'updatedAt'])
+          )
+          // Action: GuestGateAck (contention-free guest completion/acceptance for active round)
+          || (
+            request.auth.uid == existing().guestUid
+            && existing().guestUid != ''
+            && incoming().guestGateAck.roundId == existing().gate.roundId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestGateAck', 'updatedAt'])
           )
           // Action: HostGateRespond (updates host completion/acceptance without touching guest fields)
           || (

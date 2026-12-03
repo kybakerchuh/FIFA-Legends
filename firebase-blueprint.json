@@ -254,6 +254,14 @@
           "type": "object",
           "description": "Synchronized OST problem and dual-acceptance barrier state"
         },
+        "hostGateAck": {
+          "type": "object",
+          "description": "Isolated host readiness/acceptance ack for the active OST gate round"
+        },
+        "guestGateAck": {
+          "type": "object",
+          "description": "Isolated guest readiness/acceptance ack for the active OST gate round"
+        },
         "hostRelay": {
           "type": "object",
           "description": "Optional Cloud Relay state packet from host when direct WebRTC P2P is blocked"

@@ -247,6 +247,13 @@ export interface MatchSummary {
 export type H2HRole = 'host' | 'guest';
 export type H2HGateMode = 'none' | 'warmup' | 'halftime' | 'powerplay';
 
+export interface H2HGateAck {
+  roundId: number;
+  done: boolean;
+  correct: boolean;
+  accepted: boolean;
+}
+
 export interface H2HGateState {
   roundId: number;
   mode: H2HGateMode;
@@ -332,6 +339,8 @@ export interface H2HRoomDoc {
   hostIce: string[];
   guestIce: string[];
   gate: H2HGateState;
+  hostGateAck?: H2HGateAck;
+  guestGateAck?: H2HGateAck;
   hostRelay?: H2HHostRelayPacket;
   guestRelay?: H2HGuestRelayPacket;
 }

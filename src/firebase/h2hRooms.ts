@@ -8,6 +8,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
+  H2HGateAck,
   H2HGateMode,
   H2HGateState,
   H2HGuestRelayPacket,
@@ -270,6 +271,21 @@ export async function pushH2HGateRound(
   }
 }
 
+export function mergeRoomGate(room: H2HRoomDoc): H2HGateState {
+  const base = room.gate;
+  const hAck = room.hostGateAck && room.hostGateAck.roundId === base.roundId ? room.hostGateAck : null;
+  const gAck = room.guestGateAck && room.guestGateAck.roundId === base.roundId ? room.guestGateAck : null;
+  return {
+    ...base,
+    hostDone: Boolean(base.hostDone || hAck?.done),
+    hostCorrect: Boolean(base.hostCorrect || hAck?.correct),
+    hostAccepted: Boolean(base.hostAccepted || hAck?.accepted),
+    guestDone: Boolean(base.guestDone || gAck?.done),
+    guestCorrect: Boolean(base.guestCorrect || gAck?.correct),
+    guestAccepted: Boolean(base.guestAccepted || gAck?.accepted),
+  };
+}
+
 const gateRespondSeqMap = new Map<string, number>();
 const gateAcceptedRoundSet = new Set<string>();
 
@@ -282,75 +298,47 @@ export async function respondH2HGate(
   const code = normalizeRoomCode(roomCode);
   const path = `h2h_rooms/${code}`;
   const ref = doc(db, 'h2h_rooms', code);
-  const roundKey = `${code}:${role}:${expectedRoundId}`;
+  const ackField = role === 'host' ? 'hostGateAck' : 'guestGateAck';
+  const safeRoundId = Math.max(0, Math.min(100, Math.round(expectedRoundId)));
+  const roundKey = `${code}:${role}:${safeRoundId}`;
   const nextSeq = (gateRespondSeqMap.get(roundKey) ?? 0) + 1;
   gateRespondSeqMap.set(roundKey, nextSeq);
   if (update.accepted) {
     gateAcceptedRoundSet.add(roundKey);
   }
 
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    try {
-      // Abort stale retry if a newer response (e.g. Accept) for this round superseded it
+  try {
+    await withRetry(async () => {
       if ((gateRespondSeqMap.get(roundKey) ?? 0) > nextSeq && !update.accepted) {
-        return null;
+        return;
       }
-
-      const snap = await getDocFromServer(ref);
-      if (!snap.exists()) return null;
-      const data = snap.data() as H2HRoomDoc;
-      if (!data.gate || data.gate.roundId !== expectedRoundId) {
-        return data.gate ?? null;
-      }
-      if (data.status === 'finished') {
-        return data.gate;
-      }
-
-      const effectiveAccepted = Boolean(
-        update.accepted ||
-          gateAcceptedRoundSet.has(roundKey) ||
-          (role === 'host' ? data.gate.hostAccepted : data.gate.guestAccepted)
-      );
-
-      const nextGate: H2HGateState = {
-        roundId: data.gate.roundId,
-        mode: data.gate.mode,
-        questionId: data.gate.questionId,
-        hostDone:
-          role === 'host'
-            ? Boolean(update.done || data.gate.hostDone)
-            : Boolean(data.gate.hostDone),
-        hostCorrect:
-          role === 'host' ? Boolean(update.correct) : Boolean(data.gate.hostCorrect),
-        hostAccepted:
-          role === 'host' ? effectiveAccepted : Boolean(data.gate.hostAccepted),
-        guestDone:
-          role === 'guest'
-            ? Boolean(update.done || data.gate.guestDone)
-            : Boolean(data.gate.guestDone),
-        guestCorrect:
-          role === 'guest' ? Boolean(update.correct) : Boolean(data.gate.guestCorrect),
-        guestAccepted:
-          role === 'guest' ? effectiveAccepted : Boolean(data.gate.guestAccepted),
+      const effectiveAccepted = Boolean(update.accepted || gateAcceptedRoundSet.has(roundKey));
+      const ack: H2HGateAck = {
+        roundId: safeRoundId,
+        done: Boolean(update.done),
+        correct: Boolean(update.correct),
+        accepted: effectiveAccepted,
       };
-
       await updateDoc(ref, {
-        gate: nextGate,
+        [ackField]: ack,
         updatedAt: serverTimestamp(),
       });
-      return nextGate;
-    } catch (err) {
-      lastErr = err;
-      if (attempt < 5) {
-        await new Promise((res) =>
-          setTimeout(res, 80 + attempt * 50 + Math.floor(Math.random() * 70))
-        );
+    });
+    try {
+      const snap = await getDocFromServer(ref);
+      if (snap.exists()) {
+        const data = snap.data() as H2HRoomDoc;
+        if (data.gate && data.gate.roundId === safeRoundId) {
+          return mergeRoomGate(data);
+        }
       }
+    } catch {
+      // Listener & local optimistic gate still proceed cleanly
     }
+    return null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
-
-  handleFirestoreError(lastErr, OperationType.UPDATE, path);
 }
 
 export async function enableH2HRelay(roomCode: string): Promise<boolean> {

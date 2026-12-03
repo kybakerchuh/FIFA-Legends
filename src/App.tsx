@@ -44,6 +44,7 @@ import {
   enableH2HRelay,
   finishH2HRoom,
   getH2HRoomFromServer,
+  mergeRoomGate,
   pushH2HGateRound,
   respondH2HGate,
   subscribeH2HRoom,
@@ -768,8 +769,9 @@ export default function App() {
       };
       setH2hSession(sessionObj);
       h2hSessionRef.current = sessionObj;
-      setH2hGate(room.gate);
-      h2hGateRef.current = room.gate;
+      const initialMergedGate = mergeRoomGate(room);
+      setH2hGate(initialMergedGate);
+      h2hGateRef.current = initialMergedGate;
       setActiveMatch(cfg);
       activeMatchRef.current = cfg;
 
@@ -892,7 +894,7 @@ export default function App() {
           setH2hOpponentDisconnected(true);
         }
 
-        applyServerGate(updated.gate);
+        applyServerGate(mergeRoomGate(updated));
       };
       handleRoomSnapshotRef.current = handleRoomSnapshot;
 
