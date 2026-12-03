@@ -282,7 +282,6 @@ export async function respondH2HGate(
   const code = normalizeRoomCode(roomCode);
   const path = `h2h_rooms/${code}`;
   const ref = doc(db, 'h2h_rooms', code);
-  const prefix = role === 'host' ? 'host' : 'guest';
   const roundKey = `${code}:${role}:${expectedRoundId}`;
   const nextSeq = (gateRespondSeqMap.get(roundKey) ?? 0) + 1;
   gateRespondSeqMap.set(roundKey, nextSeq);
@@ -290,35 +289,68 @@ export async function respondH2HGate(
     gateAcceptedRoundSet.add(roundKey);
   }
 
-  try {
-    await withRetry(async () => {
-      // Abort stale retry if a newer response for this round superseded it
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      // Abort stale retry if a newer response (e.g. Accept) for this round superseded it
       if ((gateRespondSeqMap.get(roundKey) ?? 0) > nextSeq && !update.accepted) {
-        return;
+        return null;
       }
-      const effectiveAccepted = Boolean(update.accepted || gateAcceptedRoundSet.has(roundKey));
+
+      const snap = await getDocFromServer(ref);
+      if (!snap.exists()) return null;
+      const data = snap.data() as H2HRoomDoc;
+      if (!data.gate || data.gate.roundId !== expectedRoundId) {
+        return data.gate ?? null;
+      }
+      if (data.status === 'finished') {
+        return data.gate;
+      }
+
+      const effectiveAccepted = Boolean(
+        update.accepted ||
+          gateAcceptedRoundSet.has(roundKey) ||
+          (role === 'host' ? data.gate.hostAccepted : data.gate.guestAccepted)
+      );
+
+      const nextGate: H2HGateState = {
+        roundId: data.gate.roundId,
+        mode: data.gate.mode,
+        questionId: data.gate.questionId,
+        hostDone:
+          role === 'host'
+            ? Boolean(update.done || data.gate.hostDone)
+            : Boolean(data.gate.hostDone),
+        hostCorrect:
+          role === 'host' ? Boolean(update.correct) : Boolean(data.gate.hostCorrect),
+        hostAccepted:
+          role === 'host' ? effectiveAccepted : Boolean(data.gate.hostAccepted),
+        guestDone:
+          role === 'guest'
+            ? Boolean(update.done || data.gate.guestDone)
+            : Boolean(data.gate.guestDone),
+        guestCorrect:
+          role === 'guest' ? Boolean(update.correct) : Boolean(data.gate.guestCorrect),
+        guestAccepted:
+          role === 'guest' ? effectiveAccepted : Boolean(data.gate.guestAccepted),
+      };
+
       await updateDoc(ref, {
-        [`gate.${prefix}Done`]: Boolean(update.done),
-        [`gate.${prefix}Correct`]: Boolean(update.correct),
-        [`gate.${prefix}Accepted`]: effectiveAccepted,
+        gate: nextGate,
         updatedAt: serverTimestamp(),
       });
-    });
-    try {
-      const snap = await getDocFromServer(ref);
-      if (snap.exists()) {
-        const data = snap.data() as H2HRoomDoc;
-        if (data.gate && data.gate.roundId === expectedRoundId) {
-          return data.gate;
-        }
+      return nextGate;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 5) {
+        await new Promise((res) =>
+          setTimeout(res, 80 + attempt * 50 + Math.floor(Math.random() * 70))
+        );
       }
-    } catch {
-      // Listener will also deliver merged gate state
     }
-    return null;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
   }
+
+  handleFirestoreError(lastErr, OperationType.UPDATE, path);
 }
 
 export async function enableH2HRelay(roomCode: string): Promise<boolean> {

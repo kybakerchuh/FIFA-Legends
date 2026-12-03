@@ -2087,9 +2087,16 @@ export default function App() {
                 }
               } catch (err) {
                 console.error('Failed to accept H2H continue:', err);
-                setH2hGateError(
-                  'Could not confirm with the match server. Check connection and tap Retry.'
-                );
+                const raw = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+                if (raw.includes('quota exceeded')) {
+                  setH2hGateError('Daily Firestore quota reached. Please try again tomorrow.');
+                } else if (raw.includes('permission-denied') || raw.includes('missing or insufficient permissions')) {
+                  setH2hGateError('Room permission mismatch or session expired. Leave and start a new room.');
+                } else {
+                  setH2hGateError(
+                    'Could not confirm with the match server. Check connection and tap Retry.'
+                  );
+                }
               } finally {
                 setH2hGateAcceptPending(false);
               }
