@@ -46,6 +46,7 @@ import {
   finishH2HRoom,
   getH2HRoomFromServer,
   getH2HRoundAcksFromServer,
+  getHostRelayFromServer,
   mergeRoomGate,
   pushH2HGateRound,
   respondH2HGate,
@@ -1121,6 +1122,17 @@ export default function App() {
                 guest: serverAcks.guest ?? base.guest,
               };
             });
+          }
+        }
+        if (
+          waitingForGuestLiveSync &&
+          h2hSession.role === 'guest' &&
+          !cancelled &&
+          h2hSessionRef.current?.rtcClient.isRelayMode()
+        ) {
+          const hostRelayDoc = await getHostRelayFromServer(h2hSession.roomCode);
+          if (hostRelayDoc && !cancelled) {
+            h2hSessionRef.current?.rtcClient.ingestRelayPacket?.('host', hostRelayDoc);
           }
         }
       } catch {

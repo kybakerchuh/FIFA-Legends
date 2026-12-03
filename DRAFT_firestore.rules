@@ -225,6 +225,43 @@ service cloud.firestore {
         ));
     }
 
+    function isValidHostRelayDoc(r) {
+      return r is map
+        && r.keys().hasAll(['seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary', 'updatedAt'])
+        && r.keys().hasOnly(['seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary', 'updatedAt'])
+        && r.seq is int && r.seq >= 0 && r.seq <= 10000000
+        && r.ball is map && r.ball.keys().size() <= 10
+        && r.players is list && r.players.size() <= 12
+        && (r.players.size() == 0 || (r.players[0] is map && r.players[0].id is string && r.players[0].id.size() <= 24))
+        && r.p1Id is string && r.p1Id.size() <= 24
+        && r.p2Id is string && r.p2Id.size() <= 24
+        && r.stats is map && r.stats.keys().size() <= 20
+        && r.evSeq is int && r.evSeq >= 0 && r.evSeq <= 10000000
+        && r.evType in ['none', 'fulltime', 'leave']
+        && r.evSummary is map && r.evSummary.keys().size() <= 6
+        && r.updatedAt is timestamp;
+    }
+
+    function isValidGuestRelayDoc(r) {
+      return r is map
+        && r.keys().hasAll(['seq', 'moveX', 'moveY', 'sprint', 'shootHeld', 'actions', 'updatedAt'])
+        && r.keys().hasOnly(['seq', 'moveX', 'moveY', 'sprint', 'shootHeld', 'actions', 'updatedAt'])
+        && r.seq is int && r.seq >= 0 && r.seq <= 10000000
+        && (r.moveX is int || r.moveX is float) && r.moveX >= -1.1 && r.moveX <= 1.1
+        && (r.moveY is int || r.moveY is float) && r.moveY >= -1.1 && r.moveY <= 1.1
+        && r.sprint is bool
+        && r.shootHeld is bool
+        && r.actions is list && r.actions.size() <= 6
+        && (r.actions.size() == 0 || (
+          r.actions[0] is map
+          && r.actions[0].keys().hasAll(['seq', 'kind'])
+          && r.actions[0].keys().hasOnly(['seq', 'kind'])
+          && r.actions[0].seq is int && r.actions[0].seq >= 0 && r.actions[0].seq <= 10000000
+          && r.actions[0].kind in ['pass', 'through', 'shootRel', 'switch', 'tackle', 'skill', 'powerplay', 'leave']
+        ))
+        && r.updatedAt is timestamp;
+    }
+
     function isValidH2HRoom(data) {
       return data.keys().hasAll([
           'roomCode', 'hostUid', 'hostName', 'hostKitId', 'hostUpgrades',
@@ -507,6 +544,73 @@ service cloud.firestore {
             || (
               existing().role == 'guest'
               && ackId == string(existing().roundId) + '_guest'
+              && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /relay/{peerId} {
+        allow get: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerId)
+          && peerId in ['host', 'guest']
+          && exists(/databases/$(database)/documents/h2h_rooms/$(roomCode))
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.hostUid
+            || (
+              get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
+            )
+          );
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerId)
+          && peerId in ['host', 'guest']
+          && incoming().updatedAt == request.time
+          && (
+            (peerId == 'host' && isValidHostRelayDoc(incoming()))
+            || (peerId == 'guest' && isValidGuestRelayDoc(incoming()))
+          )
+          && exists(/databases/$(database)/documents/h2h_rooms/$(roomCode))
+          && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.status == 'relay'
+          && (
+            (peerId == 'host' && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.hostUid)
+            || (
+              peerId == 'guest'
+              && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
+              && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(peerId)
+          && peerId in ['host', 'guest']
+          && incoming().updatedAt == request.time
+          && (
+            (
+              peerId == 'host'
+              && isValidHostRelayDoc(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'seq', 'ball', 'players', 'p1Id', 'p2Id', 'stats', 'evSeq', 'evType', 'evSummary', 'updatedAt'
+              ])
+            )
+            || (
+              peerId == 'guest'
+              && isValidGuestRelayDoc(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'seq', 'moveX', 'moveY', 'sprint', 'shootHeld', 'actions', 'updatedAt'
+              ])
+            )
+          )
+          && exists(/databases/$(database)/documents/h2h_rooms/$(roomCode))
+          && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.status == 'relay'
+          && (
+            (peerId == 'host' && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.hostUid)
+            || (
+              peerId == 'guest'
               && get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid != ''
               && request.auth.uid == get(/databases/$(database)/documents/h2h_rooms/$(roomCode)).data.guestUid
             )

@@ -342,6 +342,24 @@
         "accepted",
         "updatedAt"
       ]
+    },
+    "H2HRelayDoc": {
+      "title": "H2HRelayDoc",
+      "description": "Dedicated per-peer Cloud Relay snapshot or input document under /h2h_rooms/{roomCode}/relay/{peerId} to eliminate parent document contention.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "seq",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -368,6 +386,12 @@
         "$ref": "#/entities/H2HGateAckDoc"
       },
       "description": "Per-player per-round OST gate completion and acceptance state isolated from parent room updates."
+    },
+    "/h2h_rooms/{roomCode}/relay/{peerId}": {
+      "schema": {
+        "$ref": "#/entities/H2HRelayDoc"
+      },
+      "description": "Dedicated per-peer live Cloud Relay channel (host snapshots or guest input) with zero self-echo."
     }
   }
 }

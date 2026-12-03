@@ -26,4 +26,5 @@
 15. **H2H Finished Room Re-open**: Participant attempts to update an `h2h_rooms` doc after `status == 'finished'` (Terminal State Locking).
 16. **H2H Cross-Peer Relay Tampering**: Guest tries to overwrite `hostRelay` or Host tries to overwrite `guestRelay`, or an outsider tries to enable `status: 'relay'`.
 17. **H2H Ack Subcollection Spoofing & List Scraping**: Non-participant attempts `get` or `list` on `/h2h_rooms/{roomCode}/acks/{ackId}`, or Guest tries to write `${roundId}_host` with `role: 'host'` (Master Gate `get()` enforces parent room membership and role-matched `ackId`).
+18. **H2H Relay Subcollection Cross-Peer Spoofing & List Scraping**: Non-participant attempts `get` or `list` on `/h2h_rooms/{roomCode}/relay/{peerId}`, Guest tries to write `/relay/host`, Host tries to write `/relay/guest`, or either participant writes `/relay/{peerId}` when parent room `status != 'relay'` (Master Gate `get()` enforces `status == 'relay'`, UID role matching, and `allow list: if false`).
 

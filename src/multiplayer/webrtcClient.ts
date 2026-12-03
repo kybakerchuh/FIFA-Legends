@@ -1,7 +1,12 @@
 import { InputState } from '../engine/footballEngine';
-import { pushGuestRelayPacket, pushHostRelayPacket } from '../firebase/h2hRooms';
+import {
+  pushGuestRelayPacket,
+  pushHostRelayPacket,
+  subscribeH2HRelayChannel,
+} from '../firebase/h2hRooms';
 import {
   H2HGuestRelayAction,
+  H2HGuestRelayPacket,
   H2HHostRelayPacket,
   H2HRole,
   H2HRoomDoc,
@@ -48,6 +53,10 @@ export interface H2HLinkClient {
   send: (msg: H2HDataMessage) => void;
   sendFast: (msg: H2HDataMessage) => void;
   ingestRelayRoom?: (room: H2HRoomDoc) => void;
+  ingestRelayPacket?: (
+    sourceRole: H2HRole,
+    packet: H2HHostRelayPacket | H2HGuestRelayPacket
+  ) => void;
   close: () => void;
 }
 
@@ -392,6 +401,9 @@ export class FirestoreRelayClient implements H2HLinkClient {
   private guestMove = { moveX: 0, moveY: 0, sprint: false, shootHeld: false };
   private guestActions: H2HGuestRelayAction[] = [];
 
+  // Isolated subcollection subscription (watches opposite peer only — zero self-echo)
+  private peerUnsub: (() => void) | null = null;
+
   // Inbound deduplication cursors
   private lastInboundHostSeq = 0;
   private lastInboundHostEvSeq = 0;
@@ -402,10 +414,29 @@ export class FirestoreRelayClient implements H2HLinkClient {
     this.roomCode = roomCode;
     this.role = role;
     this.callbacks = callbacks;
+    if (callbacks.onMessage) {
+      this.ensurePeerSubscription();
+    }
+  }
+
+  private ensurePeerSubscription() {
+    if (this.closed || this.peerUnsub) return;
+    const watchRole: H2HRole = this.role === 'host' ? 'guest' : 'host';
+    this.peerUnsub = subscribeH2HRelayChannel(
+      this.roomCode,
+      watchRole,
+      (packet) => {
+        this.ingestRelayPacket(watchRole, packet);
+      },
+      (err) => {
+        console.warn('H2H relay subcollection listener error:', err);
+      }
+    );
   }
 
   public setCallbacks(next: WebRTCH2HCallbacks) {
     this.callbacks = next;
+    this.ensurePeerSubscription();
   }
 
   public isOpen(): boolean {
@@ -490,7 +521,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 130;
+    const minIntervalMs = 70;
     const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
 
     if (waitMs === 0) {
@@ -591,54 +622,65 @@ export class FirestoreRelayClient implements H2HLinkClient {
     }
   }
 
+  public ingestRelayPacket(
+    sourceRole: H2HRole,
+    packet: H2HHostRelayPacket | H2HGuestRelayPacket
+  ) {
+    if (this.closed) return;
+    if (sourceRole === 'host' && this.role === 'guest') {
+      this.ingestHostPacket(packet as H2HHostRelayPacket);
+    } else if (sourceRole === 'guest' && this.role === 'host') {
+      this.ingestGuestPacket(packet as H2HGuestRelayPacket);
+    }
+  }
+
   public ingestRelayRoom(room: H2HRoomDoc) {
     if (this.closed) return;
+    if (this.role === 'guest' && room.hostRelay) {
+      this.ingestHostPacket(room.hostRelay);
+    } else if (this.role === 'host' && room.guestRelay) {
+      this.ingestGuestPacket(room.guestRelay);
+    }
+  }
 
-    if (this.role === 'guest') {
-      const hr = room.hostRelay;
-      if (!hr) return;
-
-      if (hr.seq > this.lastInboundHostSeq && hr.players.length > 0) {
-        this.lastInboundHostSeq = hr.seq;
-        const snapshot: H2HSnapshot = {
-          seq: hr.seq,
-          ball: { ...hr.ball },
-          players: hr.players.map((p) => [
-            p.id,
-            p.x,
-            p.y,
-            p.vx,
-            p.vy,
-            p.fx,
-            p.fy,
-            p.st,
-            p.tt,
-            p.su,
-            p.kc,
-            p.sk,
-          ]),
-          p1Id: hr.p1Id,
-          p2Id: hr.p2Id || null,
-          stats: { ...hr.stats },
-        };
-        this.callbacks.onMessage?.({ type: 'snapshot', snapshot });
-      }
-
-      if (hr.evSeq > this.lastInboundHostEvSeq) {
-        this.lastInboundHostEvSeq = hr.evSeq;
-        if (hr.evType === 'fulltime') {
-          this.callbacks.onMessage?.({ type: 'fulltime', summary: { ...hr.evSummary } });
-        } else if (hr.evType === 'leave') {
-          this.callbacks.onMessage?.({ type: 'leave' });
-        }
-      }
-      return;
+  private ingestHostPacket(hr: H2HHostRelayPacket) {
+    if (hr.seq > this.lastInboundHostSeq && hr.players.length > 0) {
+      this.lastInboundHostSeq = hr.seq;
+      const snapshot: H2HSnapshot = {
+        seq: hr.seq,
+        ball: { ...hr.ball },
+        players: hr.players.map((p) => [
+          p.id,
+          p.x,
+          p.y,
+          p.vx,
+          p.vy,
+          p.fx,
+          p.fy,
+          p.st,
+          p.tt,
+          p.su,
+          p.kc,
+          p.sk,
+        ]),
+        p1Id: hr.p1Id,
+        p2Id: hr.p2Id || null,
+        stats: { ...hr.stats },
+      };
+      this.callbacks.onMessage?.({ type: 'snapshot', snapshot });
     }
 
-    // Host reading guestRelay
-    const gr = room.guestRelay;
-    if (!gr) return;
+    if (hr.evSeq > this.lastInboundHostEvSeq) {
+      this.lastInboundHostEvSeq = hr.evSeq;
+      if (hr.evType === 'fulltime') {
+        this.callbacks.onMessage?.({ type: 'fulltime', summary: { ...hr.evSummary } });
+      } else if (hr.evType === 'leave') {
+        this.callbacks.onMessage?.({ type: 'leave' });
+      }
+    }
+  }
 
+  private ingestGuestPacket(gr: H2HGuestRelayPacket) {
     let passPressed = false;
     let throughPressed = false;
     let shootReleased = false;
@@ -701,6 +743,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.closed) return;
     this.closed = true;
     this.dirty = false;
+    if (this.peerUnsub) {
+      this.peerUnsub();
+      this.peerUnsub = null;
+    }
     if (this.flushTimer !== null) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;

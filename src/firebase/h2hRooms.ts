@@ -459,45 +459,111 @@ export async function enableH2HRelay(roomCode: string): Promise<boolean> {
   }
 }
 
+const createdRelayDocKeys = new Set<string>();
+
+async function writeRelaySubDoc(
+  roomCode: string,
+  peerRole: H2HRole,
+  payload: H2HHostRelayPacket | H2HGuestRelayPacket
+): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (!isValidRoomCodeFormat(code) || !auth.currentUser) return;
+  const ref = doc(db, 'h2h_rooms', code, 'relay', peerRole);
+  const cacheKey = `${code}:${peerRole}`;
+
+  try {
+    if (!createdRelayDocKeys.has(cacheKey)) {
+      await setDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+      createdRelayDocKeys.add(cacheKey);
+      return;
+    }
+
+    try {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (updateErr) {
+      const msg = updateErr instanceof Error ? updateErr.message.toLowerCase() : String(updateErr).toLowerCase();
+      if (msg.includes('not-found') || msg.includes('no document to update')) {
+        await setDoc(ref, {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        createdRelayDocKeys.add(cacheKey);
+      } else {
+        throw updateErr;
+      }
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes('permission-denied')) {
+      console.warn(`${peerRole} relay write denied:`, err);
+    }
+  }
+}
+
 export async function pushHostRelayPacket(
   roomCode: string,
   packet: H2HHostRelayPacket
 ): Promise<void> {
-  const code = normalizeRoomCode(roomCode);
-  if (!isValidRoomCodeFormat(code)) return;
-  const ref = doc(db, 'h2h_rooms', code);
-  try {
-    await updateDoc(ref, {
-      hostRelay: packet,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-    if (msg.includes('permission-denied')) {
-      console.warn('Host relay write denied:', err);
-    }
-  }
+  await writeRelaySubDoc(roomCode, 'host', packet);
 }
 
 export async function pushGuestRelayPacket(
   roomCode: string,
   packet: H2HGuestRelayPacket
 ): Promise<void> {
+  await writeRelaySubDoc(roomCode, 'guest', packet);
+}
+
+export function subscribeH2HRelayChannel(
+  roomCode: string,
+  peerRole: H2HRole,
+  onPacket: (packet: H2HHostRelayPacket | H2HGuestRelayPacket) => void,
+  onError?: (err: Error) => void
+): () => void {
   const code = normalizeRoomCode(roomCode);
-  if (!isValidRoomCodeFormat(code)) return;
-  const ref = doc(db, 'h2h_rooms', code);
-  try {
-    await updateDoc(ref, {
-      guestRelay: packet,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-    if (msg.includes('permission-denied')) {
-      console.warn('Guest relay write denied:', err);
+  if (!auth.currentUser || !isValidRoomCodeFormat(code)) {
+    return () => {};
+  }
+  const path = `h2h_rooms/${code}/relay/${peerRole}`;
+  const ref = doc(db, 'h2h_rooms', code, 'relay', peerRole);
+
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      onPacket(snap.data() as H2HHostRelayPacket | H2HGuestRelayPacket);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        if (onError && e instanceof Error) onError(e);
+      }
     }
+  );
+}
+
+export async function getHostRelayFromServer(
+  roomCode: string
+): Promise<H2HHostRelayPacket | null> {
+  const code = normalizeRoomCode(roomCode);
+  if (!auth.currentUser || !isValidRoomCodeFormat(code)) return null;
+  const ref = doc(db, 'h2h_rooms', code, 'relay', 'host');
+  try {
+    const snap = await getDocFromServer(ref);
+    if (!snap.exists()) return null;
+    return snap.data() as H2HHostRelayPacket;
+  } catch {
+    return null;
   }
 }
+
 
 export async function finishH2HRoom(roomCode: string): Promise<void> {
   const code = normalizeRoomCode(roomCode);

@@ -367,7 +367,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
 
       const activeRtc = rtcClientRef.current;
       const isRelay = Boolean(activeRtc?.isRelayMode());
-      const minSyncGap = isRelay ? 0.135 : 0.022;
+      const minSyncGap = isRelay ? 0.072 : 0.022;
 
       if (h2hRole === 'guest') {
         let latestP1: InputState = {
@@ -399,8 +399,8 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             p1.shootHeld !== lastSentShootHeld;
           const hasActiveMotion =
             Math.hypot(p1.moveX, p1.moveY) > 0.05 || p1.sprint || p1.shootHeld;
-          const changeMinGap = isRelay ? 0.08 : 0.016;
-          const heartbeatGap = isRelay ? (hasActiveMotion ? 0.18 : 0.95) : minSyncGap;
+          const changeMinGap = isRelay ? 0.045 : 0.016;
+          const heartbeatGap = isRelay ? (hasActiveMotion ? 0.11 : 0.75) : minSyncGap;
 
           if (activeRtc?.isOpen()) {
             if (hasDiscreteEvent) {
@@ -424,7 +424,12 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           }
         }
         if (remoteSnapshotRef?.current) {
-          engine.applyRemoteSnapshot(remoteSnapshotRef.current, dt, latestP1);
+          engine.applyRemoteSnapshot(
+            remoteSnapshotRef.current,
+            dt,
+            latestP1,
+            pausedRef.current
+          );
         }
       } else {
         if (!pausedRef.current && !manualPauseRef.current) {
