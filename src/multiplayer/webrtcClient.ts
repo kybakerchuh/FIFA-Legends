@@ -650,7 +650,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
           this.wsReconnectTimer = window.setTimeout(() => {
             this.wsReconnectTimer = null;
             this.connectWebSocket();
-          }, 1200);
+          }, 450);
         }
       };
 

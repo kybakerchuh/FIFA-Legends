@@ -441,7 +441,10 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             p1.shootHeld !== lastSentShootHeld;
           const hasActiveMotion =
             Math.hypot(p1.moveX, p1.moveY) > 0.05 || p1.sprint || p1.shootHeld;
-          const changeMinGap = isLowLatency ? 0.01 : 0.065;
+          const wasActiveMotion =
+            Math.hypot(lastSentMoveX, lastSentMoveY) > 0.05 || lastSentSprint || lastSentShootHeld;
+          const justStopped = wasActiveMotion && !hasActiveMotion;
+          const changeMinGap = isLowLatency ? 0.01 : 0.025;
           const heartbeatGap = isLowLatency
             ? 0.025
             : hasActiveMotion
@@ -457,6 +460,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
               lastSentShootHeld = p1.shootHeld;
               activeRtc.send({ type: 'input', input: p1, seq: ++inputSeq });
             } else if (
+              justStopped ||
               (continuousChanged && netSyncTimer >= changeMinGap) ||
               netSyncTimer >= heartbeatGap
             ) {
