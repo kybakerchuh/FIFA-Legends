@@ -558,19 +558,13 @@ export class FirestoreRelayClient implements H2HLinkClient {
       if (rtc.isOpen()) {
         rtc.send({ type: '_ping', t: Date.now() } as unknown as H2HDataMessage);
       }
-    }, 2000);
+    }, 1200);
   }
 
   private isHealthyP2P(): boolean {
     if (!this.p2p || !this.p2p.isOpen()) return false;
-    const now = performance.now();
-    if (this.isWsPeerOnline()) {
-      return this.p2pConfirmed && this.p2pLastInboundMs > 0 && now - this.p2pLastInboundMs <= 6000;
-    }
-    if (this.p2pConfirmed) {
-      return this.p2pLastInboundMs > 0 && now - this.p2pLastInboundMs <= 6000;
-    }
-    return this.p2pOpenedMs > 0 && now - this.p2pOpenedMs <= 2500;
+    if (!this.p2pConfirmed || this.p2pLastInboundMs <= 0) return false;
+    return performance.now() - this.p2pLastInboundMs <= 2500;
   }
 
   private resolveWsPeerWaiters(online: boolean) {
@@ -894,7 +888,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 35;
+    const minIntervalMs = 115;
     const waitMs = immediate || this.pendingImmediate
       ? 0
       : Math.max(0, minIntervalMs - (now - this.lastFlushMs));

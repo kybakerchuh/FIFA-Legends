@@ -154,7 +154,7 @@ export class FootballEngine {
   private remoteSnapAge = 0;
   private remoteLastRecvMs = 0;
   private remoteClockOffsetMs: number | null = null;
-  private remoteInterpDelayMs = 42;
+  private remoteInterpDelayMs = 48;
   private remoteRenderClockMs = 0;
   private remoteResetEdge = false;
   private remoteSwitchedControlled = false;
@@ -1374,18 +1374,18 @@ export class FootballEngine {
     }
 
     if (isFirstSnap && !hasHostClock) {
-      // Firestore / low-rate relay snapshots lack sub-frame Host timestamps; keep buffer lean via damped extrapolation
-      this.remoteInterpDelayMs = Math.max(this.remoteInterpDelayMs, 115);
+      // Firestore / low-rate relay snapshots lack sub-frame Host timestamps; buffer slightly above one relay interval
+      this.remoteInterpDelayMs = Math.max(this.remoteInterpDelayMs, 155);
     }
 
     if (prevFrame && !isResetEdge) {
       const rawGapMs = sampleTimeMs - prevFrame.recvMs;
       if (rawGapMs >= 14) {
-        const gapMs = Math.min(260, rawGapMs);
+        const gapMs = Math.min(280, rawGapMs);
         const targetDelay = hasHostClock
-          ? Math.max(36, Math.min(110, gapMs * 1.05 + 18))
-          : Math.max(92, Math.min(165, gapMs * 0.65 + 24));
-        const alpha = targetDelay > this.remoteInterpDelayMs ? 0.28 : 0.08;
+          ? Math.max(48, Math.min(130, gapMs * 1.15 + 22))
+          : Math.max(135, Math.min(230, gapMs * 0.95 + 28));
+        const alpha = targetDelay > this.remoteInterpDelayMs ? 0.24 : 0.06;
         this.remoteInterpDelayMs = this.remoteInterpDelayMs * (1 - alpha) + targetDelay * alpha;
       }
     }
@@ -1475,7 +1475,7 @@ export class FootballEngine {
       this.remoteRenderClockMs = sampleTimeMs - this.remoteInterpDelayMs;
     } else {
       this.remoteTimeline.push(newFrame);
-      if (this.remoteTimeline.length > 8) {
+      if (this.remoteTimeline.length > 16) {
         this.remoteTimeline.shift();
       }
       if (this.remoteRenderClockMs === 0 || isPaused) {
@@ -1663,14 +1663,14 @@ export class FootballEngine {
       if (isPaused || isResetEdge) {
         this.remoteRenderClockMs = desiredClock;
       } else {
-        this.remoteSnapAge = Math.min(0.65, this.remoteSnapAge + dt);
+        this.remoteSnapAge = Math.min(0.85, this.remoteSnapAge + dt);
         const clockDiff = desiredClock - this.remoteRenderClockMs;
-        if (clockDiff > 550 || this.remoteRenderClockMs < oldestFrame.recvMs - 220) {
+        if (clockDiff > 1400 || this.remoteRenderClockMs < oldestFrame.recvMs - 450) {
           this.remoteRenderClockMs = Math.max(this.remoteRenderClockMs, desiredClock);
         } else {
-          const rate = Math.max(0.76, Math.min(1.32, 1 + clockDiff / 360));
+          const rate = Math.max(0.82, Math.min(1.18, 1 + clockDiff / 650));
           const nextClock = this.remoteRenderClockMs + dt * 1000 * rate;
-          const maxClock = Math.max(this.remoteRenderClockMs, latestFrame.recvMs + 150);
+          const maxClock = Math.max(this.remoteRenderClockMs, latestFrame.recvMs + 350);
           this.remoteRenderClockMs = Math.min(maxClock, Math.max(this.remoteRenderClockMs, nextClock));
         }
       }
@@ -1691,7 +1691,7 @@ export class FootballEngine {
       } else if (renderMs >= timeline[timeline.length - 1].recvMs) {
         frameA = timeline[timeline.length - 1];
         frameB = frameA;
-        extrapSec = Math.min(0.15, Math.max(0, (renderMs - frameA.recvMs) / 1000));
+        extrapSec = Math.min(0.35, Math.max(0, (renderMs - frameA.recvMs) / 1000));
       } else {
         for (let i = 0; i < timeline.length - 1; i++) {
           if (renderMs >= timeline[i].recvMs && renderMs <= timeline[i + 1].recvMs) {
@@ -1886,16 +1886,16 @@ export class FootballEngine {
         }
 
         const rawAuth = latestFrame?.players.get(p.id) ?? target;
-        const leadSec = Math.min(0.22, this.remoteSnapAge + this.remoteInterpDelayMs * 0.0005);
+        const leadSec = Math.min(0.28, this.remoteSnapAge + this.remoteInterpDelayMs * 0.0005);
         const authX = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, rawAuth.x + rawAuth.vx * leadSec));
         const authY = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, rawAuth.y + rawAuth.vy * leadSec));
         const rawErr = Math.hypot(rawAuth.x - p.x, rawAuth.y - p.y);
 
-        if (isResetEdge || rawErr > 620) {
+        if (isResetEdge || rawErr > 680) {
           p.x = rawAuth.x;
           p.y = rawAuth.y;
-        } else if (rawErr > 320 && !steeringLocked && !switchedControlled) {
-          const softPull = Math.min(220 * dt, (rawErr - 260) * (1 - Math.exp(-1.5 * dt)));
+        } else if (rawErr > 460 && !steeringLocked && !switchedControlled) {
+          const softPull = Math.min(200 * dt, (rawErr - 380) * (1 - Math.exp(-1.1 * dt)));
           p.x += ((rawAuth.x - p.x) / rawErr) * softPull;
           p.y += ((rawAuth.y - p.y) / rawErr) * softPull;
         } else if (!steeringLocked && mag > 0.05 && !switchedControlled) {
@@ -1908,21 +1908,21 @@ export class FootballEngine {
           const dot = rawAuth.vx * nx + rawAuth.vy * ny;
           const cross = Math.abs(rawAuth.vx * ny - rawAuth.vy * nx);
           const authAligned = dot > maxSpeed * 0.82 && cross < maxSpeed * 0.38;
-          if (perpErr > 42 && authAligned) {
-            const perpAlpha = 1 - Math.exp(-1.5 * dt);
-            const scale = (perpErr - 34) / perpErr;
+          if (perpErr > 46 && authAligned) {
+            const perpAlpha = 1 - Math.exp(-1.3 * dt);
+            const scale = (perpErr - 36) / perpErr;
             p.x += perpX * scale * perpAlpha;
             p.y += perpY * scale * perpAlpha;
           }
 
-          const maxForwardLead = maxSpeed * 0.78 + 135;
-          if (along > 54 && authAligned) {
-            const catchAlpha = 1 - Math.exp(-2.2 * dt);
-            p.x += nx * (along - 36) * catchAlpha;
-            p.y += ny * (along - 36) * catchAlpha;
+          const maxForwardLead = maxSpeed * 1.15 + 160;
+          if (along > 58 && authAligned) {
+            const catchAlpha = 1 - Math.exp(-2.0 * dt);
+            p.x += nx * (along - 40) * catchAlpha;
+            p.y += ny * (along - 40) * catchAlpha;
           } else if (along < -maxForwardLead) {
             const excess = along + maxForwardLead;
-            const pullAlpha = 1 - Math.exp(-0.9 * dt);
+            const pullAlpha = 1 - Math.exp(-0.8 * dt);
             p.x += nx * excess * pullAlpha;
             p.y += ny * excess * pullAlpha;
           }
@@ -1934,7 +1934,7 @@ export class FootballEngine {
         ) {
           const settleDx = rawAuth.x - p.x;
           const settleDy = rawAuth.y - p.y;
-          if (Math.hypot(settleDx, settleDy) > 28) {
+          if (Math.hypot(settleDx, settleDy) > 30) {
             const idleAlpha = 1 - Math.exp(-1.4 * dt);
             p.x += settleDx * idleAlpha;
             p.y += settleDy * idleAlpha;
@@ -1955,7 +1955,7 @@ export class FootballEngine {
             p.facingX = pA.fx + (pB.fx - pA.fx) * interpT;
             p.facingY = pA.fy + (pB.fy - pA.fy) * interpT;
           } else if (pA) {
-            const dampFactor = extrapSec > 0 ? (1 - Math.exp(-5.5 * extrapSec)) / 5.5 : 0;
+            const dampFactor = extrapSec > 0 ? (1 - Math.exp(-4.2 * extrapSec)) / 4.2 : 0;
             sampleX = pA.x + pA.vx * dampFactor;
             sampleY = pA.y + pA.vy * dampFactor;
           }

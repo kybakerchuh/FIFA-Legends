@@ -379,7 +379,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       const activeRtc = rtcClientRef.current;
       const isRelay = Boolean(activeRtc?.isRelayMode());
       const isLowLatency = activeRtc?.isLowLatency ? activeRtc.isLowLatency() : !isRelay;
-      const minSyncGap = isLowLatency ? 0.012 : 0.045;
+      const minSyncGap = isLowLatency ? 0.012 : 0.11;
 
       if (pausedRef.current !== lastWasPaused) {
         lastWasPaused = pausedRef.current;
@@ -444,11 +444,11 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           const wasActiveMotion =
             Math.hypot(lastSentMoveX, lastSentMoveY) > 0.05 || lastSentSprint || lastSentShootHeld;
           const justStopped = wasActiveMotion && !hasActiveMotion;
-          const changeMinGap = isLowLatency ? 0.01 : 0.025;
+          const changeMinGap = isLowLatency ? 0.01 : 0.085;
           const heartbeatGap = isLowLatency
             ? 0.025
             : hasActiveMotion
-            ? 0.065
+            ? 0.16
             : 0.65;
 
           if (activeRtc?.isOpen()) {
