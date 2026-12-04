@@ -38,6 +38,7 @@ interface PitchCanvasProps {
   rtcClient?: H2HLinkClient | null;
   remoteP2InputRef?: React.MutableRefObject<InputState>;
   remoteSnapshotRef?: React.MutableRefObject<H2HSnapshot | null>;
+  remoteSnapshotQueueRef?: React.MutableRefObject<Array<{ snapshot: H2HSnapshot; recvMs: number }>>;
   h2hOpponentDisconnected?: boolean;
   h2hSyncMessage?: string | null;
   isFullscreen?: boolean;
@@ -69,6 +70,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
   rtcClient,
   remoteP2InputRef,
   remoteSnapshotRef,
+  remoteSnapshotQueueRef,
   h2hOpponentDisconnected,
   h2hSyncMessage = null,
   isFullscreen = false,
@@ -377,7 +379,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       const activeRtc = rtcClientRef.current;
       const isRelay = Boolean(activeRtc?.isRelayMode());
       const isLowLatency = activeRtc?.isLowLatency ? activeRtc.isLowLatency() : !isRelay;
-      const minSyncGap = isLowLatency ? 0.022 : 0.165;
+      const minSyncGap = isLowLatency ? 0.012 : 0.085;
 
       if (pausedRef.current !== lastWasPaused) {
         lastWasPaused = pausedRef.current;
@@ -439,12 +441,12 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             p1.shootHeld !== lastSentShootHeld;
           const hasActiveMotion =
             Math.hypot(p1.moveX, p1.moveY) > 0.05 || p1.sprint || p1.shootHeld;
-          const changeMinGap = isLowLatency ? 0.016 : 0.095;
+          const changeMinGap = isLowLatency ? 0.01 : 0.065;
           const heartbeatGap = isLowLatency
-            ? minSyncGap
+            ? 0.025
             : hasActiveMotion
-            ? 0.19
-            : 0.9;
+            ? 0.095
+            : 0.65;
 
           if (activeRtc?.isOpen()) {
             if (hasDiscreteEvent) {
@@ -467,13 +469,19 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
             }
           }
         }
-        if (remoteSnapshotRef?.current) {
-          engine.applyRemoteSnapshot(
-            remoteSnapshotRef.current,
-            dt,
-            latestP1,
-            pausedRef.current
+        if (remoteSnapshotQueueRef?.current && remoteSnapshotQueueRef.current.length > 0) {
+          const items = remoteSnapshotQueueRef.current.splice(
+            0,
+            remoteSnapshotQueueRef.current.length
           );
+          for (const item of items) {
+            engine.ingestRemoteSnapshot(item.snapshot, item.recvMs, latestP1, pausedRef.current);
+          }
+        } else if (remoteSnapshotRef?.current) {
+          engine.ingestRemoteSnapshot(remoteSnapshotRef.current, now, latestP1, pausedRef.current);
+        }
+        if (remoteSnapshotRef?.current) {
+          engine.stepRemotePlayback(dt, latestP1, pausedRef.current);
         }
       } else {
         if (!pausedRef.current && !manualPauseRef.current) {
@@ -556,7 +564,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       window.removeEventListener('gamepadconnected', handleGamepad);
       window.removeEventListener('gamepaddisconnected', handleGamepad);
     };
-  }, [config, homeKit, upgrades, initialBoostSec, engineRefOut, h2hRole, remoteP2InputRef, remoteSnapshotRef]);
+  }, [config, homeKit, upgrades, initialBoostSec, engineRefOut, h2hRole, remoteP2InputRef, remoteSnapshotRef, remoteSnapshotQueueRef]);
 
   const remainingSec = Math.max(0, Math.ceil(config.halfDurationSec - hud.clockSec));
   const mins = Math.floor(remainingSec / 60);

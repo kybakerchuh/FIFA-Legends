@@ -356,6 +356,7 @@ export interface H2HRoomDoc {
 
 export interface H2HSnapshot {
   seq: number;
+  t?: number;
   ball: {
     x: number;
     y: number;

@@ -231,6 +231,7 @@ export default function App() {
     tacklePressed: false,
   });
   const remoteSnapshotRef = useRef<H2HSnapshot | null>(null);
+  const remoteSnapshotQueueRef = useRef<Array<{ snapshot: H2HSnapshot; recvMs: number }>>([]);
   const lastSnapshotSeqRef = useRef<number>(0);
   const lastGuestInputSeqRef = useRef<number>(0);
   const resolvedGateRoundRef = useRef<number>(0);
@@ -656,6 +657,7 @@ export default function App() {
     setH2hOpponentDisconnected(false);
     setH2hGuestLiveSync(false);
     remoteSnapshotRef.current = null;
+    remoteSnapshotQueueRef.current = [];
     lastSnapshotSeqRef.current = 0;
     lastGuestInputSeqRef.current = 0;
     resolvedGateRoundRef.current = 0;
@@ -781,6 +783,7 @@ export default function App() {
       setH2hSyncError(null);
       setH2hGuestLiveSync(false);
       remoteSnapshotRef.current = null;
+      remoteSnapshotQueueRef.current = [];
       lastSnapshotSeqRef.current = 0;
       lastGuestInputSeqRef.current = 0;
       resolvedGateRoundRef.current = 0;
@@ -868,6 +871,13 @@ export default function App() {
               if (msg.snapshot.seq > lastSnapshotSeqRef.current) {
                 lastSnapshotSeqRef.current = msg.snapshot.seq;
                 remoteSnapshotRef.current = msg.snapshot;
+                remoteSnapshotQueueRef.current.push({
+                  snapshot: msg.snapshot,
+                  recvMs: performance.now(),
+                });
+                if (remoteSnapshotQueueRef.current.length > 24) {
+                  remoteSnapshotQueueRef.current.shift();
+                }
                 if (
                   msg.snapshot.seq > 1 ||
                   msg.snapshot.stats.phase !== 'kickoff' ||
@@ -1401,6 +1411,7 @@ export default function App() {
             rtcClient={h2hSession?.rtcClient}
             remoteP2InputRef={remoteP2InputRef}
             remoteSnapshotRef={remoteSnapshotRef}
+            remoteSnapshotQueueRef={remoteSnapshotQueueRef}
             h2hOpponentDisconnected={h2hOpponentDisconnected}
             h2hSyncMessage={
               waitingForInitialH2HGate

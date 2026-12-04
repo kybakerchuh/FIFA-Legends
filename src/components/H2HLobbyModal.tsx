@@ -144,12 +144,10 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
     const relay = relayRef.current ?? new FirestoreRelayClient(code, role);
     relayRef.current = relay;
 
-    if (attachOpenP2P) {
-      relay.attachP2P(attachOpenP2P);
-      rtcRef.current = null;
-    } else {
-      rtcRef.current?.close();
-      rtcRef.current = null;
+    const p2pToAttach = attachOpenP2P ?? rtcRef.current;
+    rtcRef.current = null;
+    if (p2pToAttach) {
+      relay.attachP2P(p2pToAttach);
     }
 
     // Ensure Firestore status is 'relay' so subcollection fallback is always permitted if WS drops
@@ -306,26 +304,27 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
           return;
         }
 
+        if (updated.guestIce && updated.guestIce.length > 0) {
+          await rtc.addRemoteIceCandidates(updated.guestIce);
+        }
+
         if (updated.status === 'ready' && updated.answerSdp && !answerAppliedRef.current) {
           answerAppliedRef.current = true;
           setStage('connecting');
           setStatusMsg(`${updated.guestName || 'Opponent'} joined! Connecting live pitch...`);
-          // Fast-path: if server WebSocket /ws-h2h already links both devices, launch immediately
-          const wsReady = await relay.waitForWsPeer(500);
-          if (wsReady && !handedOffRef.current) {
-            void handoffUnifiedClient(code, 'host', false, null);
-            return;
-          }
-          startRelayFallbackTimer('host', code, 1400);
           try {
             await rtc.applyGuestAnswer(updated.answerSdp);
           } catch {
             void activateRelayFallback(code, 'host', false);
+            return;
           }
-        }
-
-        if (updated.guestIce && updated.guestIce.length > 0) {
-          await rtc.addRemoteIceCandidates(updated.guestIce);
+          // Fast-path: if server WebSocket /ws-h2h already links both devices, launch immediately (P2P stays attached)
+          const wsReady = await relay.waitForWsPeer(500);
+          if (wsReady && !handedOffRef.current) {
+            void handoffUnifiedClient(code, 'host', false, rtc);
+            return;
+          }
+          startRelayFallbackTimer('host', code, 1400);
         }
 
         if (updated.status === 'finished' && !handedOffRef.current) {
@@ -445,10 +444,10 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
       setStage('connecting');
       setStatusMsg(`Connected to ${existing.hostName}'s room! Joining live pitch...`);
 
-      // Fast-path: if server WebSocket /ws-h2h links both devices, launch immediately
+      // Fast-path: if server WebSocket /ws-h2h links both devices, launch immediately (P2P stays attached)
       const wsReady = await relay.waitForWsPeer(550);
       if (wsReady && !handedOffRef.current) {
-        void handoffUnifiedClient(code, 'guest', false, null);
+        void handoffUnifiedClient(code, 'guest', false, rtc);
         return;
       }
 

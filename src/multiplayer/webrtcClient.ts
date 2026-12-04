@@ -1,6 +1,7 @@
 import { InputState } from '../engine/footballEngine';
 import {
   pushGuestRelayPacket,
+  pushH2HIceCandidates,
   pushHostRelayPacket,
   subscribeH2HRelayChannel,
 } from '../firebase/h2hRooms';
@@ -152,7 +153,10 @@ export class WebRTCH2HClient implements H2HLinkClient {
   }
 
   public setCallbacks(next: WebRTCH2HCallbacks) {
-    this.callbacks = next;
+    this.callbacks = {
+      ...next,
+      onLocalIceBatch: next.onLocalIceBatch ?? this.callbacks.onLocalIceBatch,
+    };
   }
 
   public isOpen(): boolean {
@@ -344,7 +348,7 @@ export class WebRTCH2HClient implements H2HLinkClient {
     if (this.closed) return;
     const target = this.fastDc?.readyState === 'open' ? this.fastDc : this.dc;
     if (!target || target.readyState !== 'open') return;
-    if (target.bufferedAmount > 8192) return;
+    if (target.bufferedAmount > 16384) return;
     try {
       target.send(JSON.stringify(msg));
     } catch {
@@ -420,6 +424,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
   private wsPeerWaiters: ((online: boolean) => void)[] = [];
   private p2p: WebRTCH2HClient | null = null;
   private p2pLastInboundMs = 0;
+  private p2pPingTimer: number | null = null;
 
   // Buffered reliable OST gate control messages for instant reconnect/peer replay
   private latestGateState: H2HGateState | null = null;
@@ -468,14 +473,49 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.p2p && this.p2p !== rtc) {
       this.p2p.close();
     }
+    if (this.p2pPingTimer !== null) {
+      clearInterval(this.p2pPingTimer);
+      this.p2pPingTimer = null;
+    }
     this.p2p = rtc;
     this.p2pLastInboundMs = performance.now();
+
+    const pushPendingLocalIce = rtc.getLocalIceCandidates();
+    if (pushPendingLocalIce.length > 0) {
+      void pushH2HIceCandidates(this.roomCode, this.role, pushPendingLocalIce);
+    }
+
+    const flushOnP2POpen = () => {
+      if (this.closed || this.p2p !== rtc || !rtc.isOpen()) return;
+      this.p2pLastInboundMs = performance.now();
+      if (this.role === 'host' && this.latestGateState) {
+        rtc.send({ type: 'gate_state', gate: this.latestGateState });
+      }
+      for (const ack of this.outboundGateAcks.values()) {
+        rtc.send(ack);
+      }
+      if (this.role === 'host' && this.latestSnap) {
+        rtc.send({ type: 'snapshot', snapshot: this.latestSnap });
+      }
+    };
+
     rtc.setCallbacks({
-      onOpen: () => {
-        this.p2pLastInboundMs = performance.now();
+      onLocalIceBatch: (candidates) => {
+        if (!this.closed && candidates.length > 0) {
+          void pushH2HIceCandidates(this.roomCode, this.role, candidates);
+        }
       },
+      onOpen: flushOnP2POpen,
       onMessage: (msg) => {
         this.p2pLastInboundMs = performance.now();
+        const rawType = (msg as { type?: string })?.type;
+        if (rawType === '_ping') {
+          if (rtc.isOpen()) {
+            rtc.send({ type: '_pong', t: Date.now() } as unknown as H2HDataMessage);
+          }
+          return;
+        }
+        if (rawType === '_pong') return;
         this.handleInboundWsMessage(msg);
       },
       onP2PFailed: () => {
@@ -496,11 +536,23 @@ export class FirestoreRelayClient implements H2HLinkClient {
         }
       },
     });
+
+    if (rtc.isOpen()) {
+      flushOnP2POpen();
+    }
+
+    this.p2pPingTimer = window.setInterval(() => {
+      if (this.closed || this.p2p !== rtc) return;
+      if (rtc.isOpen()) {
+        rtc.send({ type: '_ping', t: Date.now() } as unknown as H2HDataMessage);
+      }
+    }, 2000);
   }
 
   private isHealthyP2P(): boolean {
     if (!this.p2p || !this.p2p.isOpen()) return false;
-    if (this.p2pLastInboundMs > 0 && performance.now() - this.p2pLastInboundMs > 2500) {
+    if (!this.isWsPeerOnline()) return true;
+    if (this.p2pLastInboundMs > 0 && performance.now() - this.p2pLastInboundMs > 6500) {
       return false;
     }
     return true;
@@ -754,7 +806,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
         return;
       } else if (msg.type === 'snapshot') {
         this.latestSnap = msg.snapshot;
-        if (this.sendOverWs(msg) || this.sendOverP2P(msg, immediate)) {
+        if (this.sendOverP2P(msg, immediate) || this.sendOverWs(msg)) {
           return;
         }
       } else if (msg.type === 'fulltime') {
@@ -783,7 +835,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (msg.type === 'input') {
       this.guestSeq = Math.max(this.guestSeq + 1, Math.round(msg.seq ?? 0));
       const payload: H2HDataMessage = { type: 'input', input: msg.input, seq: this.guestSeq };
-      if (this.sendOverWs(payload) || this.sendOverP2P(payload, immediate)) {
+      if (this.sendOverP2P(payload, immediate) || this.sendOverWs(payload)) {
         return;
       }
       this.guestMove = {
@@ -828,7 +880,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 175;
+    const minIntervalMs = 85;
     const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
 
     if (waitMs === 0) {
@@ -943,6 +995,20 @@ export class FirestoreRelayClient implements H2HLinkClient {
 
   public ingestRelayRoom(room: H2HRoomDoc) {
     if (this.closed) return;
+    if (this.p2p) {
+      if (this.role === 'host') {
+        if (room.answerSdp) {
+          void this.p2p.applyGuestAnswer(room.answerSdp);
+        }
+        if (room.guestIce && room.guestIce.length > 0) {
+          void this.p2p.addRemoteIceCandidates(room.guestIce);
+        }
+      } else if (this.role === 'guest') {
+        if (room.hostIce && room.hostIce.length > 0) {
+          void this.p2p.addRemoteIceCandidates(room.hostIce);
+        }
+      }
+    }
     if (this.role === 'guest' && room.hostRelay) {
       this.ingestHostPacket(room.hostRelay);
     } else if (this.role === 'host' && room.guestRelay) {
@@ -1063,6 +1129,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.wsPingTimer !== null) {
       clearInterval(this.wsPingTimer);
       this.wsPingTimer = null;
+    }
+    if (this.p2pPingTimer !== null) {
+      clearInterval(this.p2pPingTimer);
+      this.p2pPingTimer = null;
     }
     if (this.ws) {
       try {
