@@ -4,10 +4,21 @@ import path from 'path';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 
+interface GateAckPayload {
+  type: 'gate_ack';
+  roundId: number;
+  role: 'host' | 'guest';
+  done: boolean;
+  correct: boolean;
+  accepted: boolean;
+}
+
 interface RelayRoom {
   host: Set<WebSocket>;
   guest: Set<WebSocket>;
   lastActive: number;
+  gateStateJson: string | null;
+  gateAcks: Map<string, GateAckPayload>;
 }
 
 const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
@@ -60,6 +71,16 @@ async function startServer() {
     }
   };
 
+  const replayRoomGateState = (room: RelayRoom, target: WebSocket, role: 'host' | 'guest') => {
+    if (target.readyState !== WebSocket.OPEN) return;
+    if (role === 'guest' && room.gateStateJson) {
+      target.send(room.gateStateJson);
+    }
+    for (const ack of room.gateAcks.values()) {
+      target.send(JSON.stringify(ack));
+    }
+  };
+
   // Prune stale relay rooms every 5 minutes
   setInterval(() => {
     const cutoff = Date.now() - 30 * 60 * 1000;
@@ -82,7 +103,13 @@ async function startServer() {
 
     let room = rooms.get(code);
     if (!room) {
-      room = { host: new Set(), guest: new Set(), lastActive: Date.now() };
+      room = {
+        host: new Set(),
+        guest: new Set(),
+        lastActive: Date.now(),
+        gateStateJson: null,
+        gateAcks: new Map(),
+      };
       rooms.set(code, room);
     }
     room.lastActive = Date.now();
@@ -104,6 +131,7 @@ async function startServer() {
     ownSet.add(ws);
 
     broadcastPeerStatus(room);
+    replayRoomGateState(room, ws, role);
 
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return;
@@ -118,9 +146,41 @@ async function startServer() {
         return;
       }
 
+      let outbound = text;
+      if (text.includes('"gate_ack"') || text.includes('"gate_state"')) {
+        try {
+          const parsed = JSON.parse(text) as
+            | GateAckPayload
+            | { type: 'gate_state'; gate?: { roundId?: number } };
+          if (parsed && parsed.type === 'gate_ack' && typeof parsed.roundId === 'number') {
+            const ackRole = parsed.role === 'host' || parsed.role === 'guest' ? parsed.role : role;
+            const key = `${parsed.roundId}_${ackRole}`;
+            const prev = room!.gateAcks.get(key);
+            const merged: GateAckPayload = {
+              type: 'gate_ack',
+              roundId: parsed.roundId,
+              role: ackRole,
+              done: Boolean(prev?.done || parsed.done),
+              correct: Boolean(prev?.correct || parsed.correct),
+              accepted: Boolean(prev?.accepted || parsed.accepted),
+            };
+            room!.gateAcks.set(key, merged);
+            if (room!.gateAcks.size > 40) {
+              const firstKey = room!.gateAcks.keys().next().value;
+              if (firstKey) room!.gateAcks.delete(firstKey);
+            }
+            outbound = JSON.stringify(merged);
+          } else if (parsed && parsed.type === 'gate_state' && role === 'host') {
+            room!.gateStateJson = text;
+          }
+        } catch {
+          // forward raw text if JSON parse fails
+        }
+      }
+
       for (const peer of peerSet) {
         if (peer.readyState === WebSocket.OPEN) {
-          peer.send(text);
+          peer.send(outbound);
         }
       }
     });

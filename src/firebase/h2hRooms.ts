@@ -303,6 +303,7 @@ export async function respondH2HGate(
   const ackId = `${safeRoundId}_${role}`;
   const path = `h2h_rooms/${code}/acks/${ackId}`;
   const ackRef = doc(db, 'h2h_rooms', code, 'acks', ackId);
+  const roomRef = doc(db, 'h2h_rooms', code);
 
   const roundKey = `${code}:${role}:${safeRoundId}`;
   const nextSeq = (gateRespondSeqMap.get(roundKey) ?? 0) + 1;
@@ -311,8 +312,8 @@ export async function respondH2HGate(
     gateAcceptedRoundSet.add(roundKey);
   }
 
-  let writtenAck: H2HGateAckDoc | null = null;
-  try {
+  const writeSubAck = async (): Promise<H2HGateAckDoc | null> => {
+    let writtenAck: H2HGateAckDoc | null = null;
     await withRetry(async () => {
       if (
         ((gateRespondSeqMap.get(roundKey) ?? 0) > nextSeq || gateAcceptedRoundSet.has(roundKey)) &&
@@ -357,9 +358,58 @@ export async function respondH2HGate(
       writtenAck = payload;
     });
     return writtenAck;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+  };
+
+  const writeRoomAck = async (): Promise<void> => {
+    if (
+      ((gateRespondSeqMap.get(roundKey) ?? 0) > nextSeq || gateAcceptedRoundSet.has(roundKey)) &&
+      !update.accepted
+    ) {
+      return;
+    }
+    const effectiveAccepted = Boolean(update.accepted || gateAcceptedRoundSet.has(roundKey));
+    const ackField = role === 'host' ? 'hostGateAck' : 'guestGateAck';
+    await withRetry(
+      () =>
+        updateDoc(roomRef, {
+          [ackField]: {
+            roundId: safeRoundId,
+            done: Boolean(update.done),
+            correct: Boolean(update.correct),
+            accepted: effectiveAccepted,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      2
+    );
+  };
+
+  const [subRes, roomRes] = await Promise.allSettled([writeSubAck(), writeRoomAck()]);
+  if (subRes.status === 'fulfilled') {
+    if (subRes.value) return subRes.value;
+    if (roomRes.status === 'fulfilled') {
+      return {
+        uid: user.uid,
+        role,
+        roundId: safeRoundId,
+        done: Boolean(update.done),
+        correct: Boolean(update.correct),
+        accepted: Boolean(update.accepted || gateAcceptedRoundSet.has(roundKey)),
+      };
+    }
+    return null;
   }
+  if (roomRes.status === 'fulfilled') {
+    return {
+      uid: user.uid,
+      role,
+      roundId: safeRoundId,
+      done: Boolean(update.done),
+      correct: Boolean(update.correct),
+      accepted: Boolean(update.accepted || gateAcceptedRoundSet.has(roundKey)),
+    };
+  }
+  handleFirestoreError(subRes.reason, OperationType.WRITE, path);
 }
 
 export function subscribeH2HRoundAcks(

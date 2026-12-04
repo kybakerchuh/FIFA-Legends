@@ -5,6 +5,7 @@ import {
   subscribeH2HRelayChannel,
 } from '../firebase/h2hRooms';
 import {
+  H2HGateState,
   H2HGuestRelayAction,
   H2HGuestRelayPacket,
   H2HHostRelayPacket,
@@ -27,6 +28,7 @@ export type H2HDataMessage =
         homePossessionPct: number;
       };
     }
+  | { type: 'gate_state'; gate: H2HGateState }
   | {
       type: 'gate_ack';
       roundId: number;
@@ -419,6 +421,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
   private p2p: WebRTCH2HClient | null = null;
   private p2pLastInboundMs = 0;
 
+  // Buffered reliable OST gate control messages for instant reconnect/peer replay
+  private latestGateState: H2HGateState | null = null;
+  private outboundGateAcks = new Map<string, Extract<H2HDataMessage, { type: 'gate_ack' }>>();
+
   // Inbound deduplication cursors
   private lastInboundHostSeq = 0;
   private lastInboundHostEvSeq = 0;
@@ -526,6 +532,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
           return;
         }
         this.wsOpen = true;
+        this.flushControlMessagesOverWs();
         if (this.wsPingTimer !== null) clearInterval(this.wsPingTimer);
         this.wsPingTimer = window.setInterval(() => {
           if (this.wsOpen && this.ws?.readyState === WebSocket.OPEN) {
@@ -550,6 +557,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
             this.wsPeerOnline = Boolean(data.peerOnline);
             if (this.wsPeerOnline) {
               this.resolveWsPeerWaiters(true);
+              this.flushControlMessagesOverWs();
               if (this.role === 'host' && this.latestSnap) {
                 this.sendOverWs({ type: 'snapshot', snapshot: this.latestSnap });
               }
@@ -601,6 +609,27 @@ export class FirestoreRelayClient implements H2HLinkClient {
     }
   }
 
+  private sendControlOverWs(msg: H2HDataMessage): boolean {
+    if (!this.wsOpen || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private flushControlMessagesOverWs() {
+    if (this.role === 'host' && this.latestGateState) {
+      this.sendControlOverWs({ type: 'gate_state', gate: this.latestGateState });
+    }
+    for (const ack of this.outboundGateAcks.values()) {
+      this.sendControlOverWs(ack);
+    }
+  }
+
   private sendOverP2P(msg: H2HDataMessage, reliable: boolean): boolean {
     if (!this.isHealthyP2P() || !this.p2p) return false;
     if (reliable) this.p2p.send(msg);
@@ -634,6 +663,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
       return;
     }
     if (msg.type === 'fulltime' && this.role === 'guest') {
+      this.callbacks.onMessage?.(msg);
+      return;
+    }
+    if (msg.type === 'gate_state' && this.role === 'guest') {
       this.callbacks.onMessage?.(msg);
       return;
     }
@@ -687,11 +720,39 @@ export class FirestoreRelayClient implements H2HLinkClient {
     this.enqueueMessage(msg, false);
   }
 
+  private recordAndSendGateAck(msg: Extract<H2HDataMessage, { type: 'gate_ack' }>) {
+    const key = `${msg.roundId}_${msg.role}`;
+    const prev = this.outboundGateAcks.get(key);
+    const merged: Extract<H2HDataMessage, { type: 'gate_ack' }> = {
+      type: 'gate_ack',
+      roundId: msg.roundId,
+      role: msg.role,
+      done: Boolean(prev?.done || msg.done),
+      correct: Boolean(prev?.correct || msg.correct),
+      accepted: Boolean(prev?.accepted || msg.accepted),
+    };
+    this.outboundGateAcks.set(key, merged);
+    this.sendControlOverWs(merged);
+    this.sendOverP2P(merged, true);
+  }
+
   private enqueueMessage(msg: H2HDataMessage, immediate: boolean) {
     if (this.closed) return;
 
+    if (msg.type === 'gate_ack') {
+      this.recordAndSendGateAck(msg);
+      return;
+    }
+
     if (this.role === 'host') {
-      if (msg.type === 'snapshot') {
+      if (msg.type === 'gate_state') {
+        if (!this.latestGateState || msg.gate.roundId >= this.latestGateState.roundId) {
+          this.latestGateState = msg.gate;
+        }
+        this.sendControlOverWs(msg);
+        this.sendOverP2P(msg, true);
+        return;
+      } else if (msg.type === 'snapshot') {
         this.latestSnap = msg.snapshot;
         if (this.sendOverWs(msg) || this.sendOverP2P(msg, immediate)) {
           return;
@@ -706,17 +767,13 @@ export class FirestoreRelayClient implements H2HLinkClient {
           awayShots: Math.max(0, Math.round(msg.summary.awayShots)),
           homePossessionPct: Math.max(0, Math.min(100, Math.round(msg.summary.homePossessionPct))),
         };
-        this.sendOverWs(msg);
+        this.sendControlOverWs(msg);
         this.sendOverP2P(msg, true);
       } else if (msg.type === 'leave') {
         this.hostEvSeq += 1;
         this.hostEvType = 'leave';
-        this.sendOverWs(msg);
+        this.sendControlOverWs(msg);
         this.sendOverP2P(msg, true);
-      } else if (msg.type === 'gate_ack') {
-        this.sendOverWs(msg);
-        this.sendOverP2P(msg, true);
-        return;
       }
       this.scheduleFlush(immediate);
       return;
@@ -750,21 +807,18 @@ export class FirestoreRelayClient implements H2HLinkClient {
       }
       this.scheduleFlush(immediate);
     } else if (msg.type === 'request_powerplay') {
-      if (this.sendOverWs(msg) || this.sendOverP2P(msg, true)) return;
+      if (this.sendControlOverWs(msg) || this.sendOverP2P(msg, true)) return;
       this.guestActSeq += 1;
       this.guestActions.push({ seq: this.guestActSeq, kind: 'powerplay' });
       if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
       this.scheduleFlush(true);
     } else if (msg.type === 'leave') {
-      this.sendOverWs(msg);
+      this.sendControlOverWs(msg);
       this.sendOverP2P(msg, true);
       this.guestActSeq += 1;
       this.guestActions.push({ seq: this.guestActSeq, kind: 'leave' });
       if (this.guestActions.length > 6) this.guestActions = this.guestActions.slice(-6);
       this.scheduleFlush(true);
-    } else if (msg.type === 'gate_ack') {
-      this.sendOverWs(msg);
-      this.sendOverP2P(msg, true);
     }
   }
 
