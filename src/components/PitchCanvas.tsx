@@ -379,7 +379,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       const activeRtc = rtcClientRef.current;
       const isRelay = Boolean(activeRtc?.isRelayMode());
       const isLowLatency = activeRtc?.isLowLatency ? activeRtc.isLowLatency() : !isRelay;
-      const minSyncGap = isLowLatency ? 0.012 : 0.085;
+      const minSyncGap = isLowLatency ? 0.012 : 0.045;
 
       if (pausedRef.current !== lastWasPaused) {
         lastWasPaused = pausedRef.current;
@@ -448,7 +448,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           const heartbeatGap = isLowLatency
             ? 0.025
             : hasActiveMotion
-            ? 0.095
+            ? 0.065
             : 0.65;
 
           if (activeRtc?.isOpen()) {
@@ -1146,6 +1146,83 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
   );
 };
 
+let cachedPitchCanvas: HTMLCanvasElement | null = null;
+
+function getPitchBgCanvas(): HTMLCanvasElement | null {
+  if (cachedPitchCanvas) return cachedPitchCanvas;
+  if (typeof document === 'undefined') return null;
+  const off = document.createElement('canvas');
+  off.width = WORLD_W;
+  off.height = WORLD_H;
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+
+  // Stadium Perimeter Track & Turf Surround
+  octx.fillStyle = '#122234';
+  octx.fillRect(20, 20, WORLD_W - 40, WORLD_H - 40);
+
+  // Perimeter Advertising / OST Boards
+  const boards = ['FIFA LEGENDS', 'ALGEBRA 1 OST', 'PLAYBOOK ARENA', 'LEGENDS CUP', 'LOCK IN'];
+  const boardW = (PITCH_R - PITCH_L) / boards.length;
+  boards.forEach((label, i) => {
+    const bx = PITCH_L + i * boardW;
+    octx.fillStyle = i % 2 === 0 ? '#0f172a' : '#1e293b';
+    octx.fillRect(bx + 2, PITCH_T - 26, boardW - 4, 20);
+    octx.strokeStyle = '#334155';
+    octx.lineWidth = 1;
+    octx.strokeRect(bx + 2, PITCH_T - 26, boardW - 4, 20);
+    octx.fillStyle = i % 2 === 0 ? '#34d399' : '#fde047';
+    octx.font = 'bold 10px Outfit, sans-serif';
+    octx.textAlign = 'center';
+    octx.fillText(label, bx + boardW / 2, PITCH_T - 12);
+  });
+
+  // Alternating Mowed Grass Turf Stripes
+  const stripeCount = 12;
+  const stripeW = (PITCH_R - PITCH_L) / stripeCount;
+  for (let i = 0; i < stripeCount; i++) {
+    octx.fillStyle = i % 2 === 0 ? '#197b36' : '#1e8a3f';
+    octx.fillRect(PITCH_L + i * stripeW, PITCH_T, stripeW + 0.5, PITCH_B - PITCH_T);
+  }
+
+  // Pitch Chalk Markings
+  octx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+  octx.lineWidth = 3;
+  octx.strokeRect(PITCH_L, PITCH_T, PITCH_R - PITCH_L, PITCH_B - PITCH_T);
+
+  // Halfway Line & Center Circle
+  octx.beginPath();
+  octx.moveTo(PITCH_CX, PITCH_T);
+  octx.lineTo(PITCH_CX, PITCH_B);
+  octx.stroke();
+
+  octx.beginPath();
+  octx.arc(PITCH_CX, PITCH_CY, 78, 0, Math.PI * 2);
+  octx.stroke();
+
+  octx.fillStyle = '#ffffff';
+  octx.beginPath();
+  octx.arc(PITCH_CX, PITCH_CY, 4.5, 0, Math.PI * 2);
+  octx.fill();
+
+  // Penalty Boxes & 6-Yard Boxes
+  octx.strokeRect(PITCH_L, PITCH_CY - 145, 138, 290);
+  octx.strokeRect(PITCH_L, PITCH_CY - 75, 52, 150);
+  octx.strokeRect(PITCH_R - 138, PITCH_CY - 145, 138, 290);
+  octx.strokeRect(PITCH_R - 52, PITCH_CY - 75, 52, 150);
+
+  // Penalty Arcs
+  octx.beginPath();
+  octx.arc(PITCH_L + 98, PITCH_CY, 64, -0.88, 0.88);
+  octx.stroke();
+  octx.beginPath();
+  octx.arc(PITCH_R - 98, PITCH_CY, 64, Math.PI - 0.88, Math.PI + 0.88);
+  octx.stroke();
+
+  cachedPitchCanvas = off;
+  return off;
+}
+
 function renderPitch(
   ctx: CanvasRenderingContext2D,
   viewW: number,
@@ -1155,9 +1232,7 @@ function renderPitch(
   awayTeam: ResolvedTeamKit,
   h2hRole?: H2HRole
 ) {
-  ctx.clearRect(0, 0, viewW, viewH);
-
-  // Background stadium floor
+  // Background stadium floor (covers full viewport so clearRect is unnecessary)
   ctx.fillStyle = '#0b1320';
   ctx.fillRect(0, 0, viewW, viewH);
 
@@ -1172,67 +1247,10 @@ function renderPitch(
   const clampedCamY = Math.max(290, Math.min(WORLD_H - 290, engine.cam.y));
   ctx.translate(-clampedCamX, -clampedCamY);
 
-  // Stadium Perimeter Track & Turf Surround
-  ctx.fillStyle = '#122234';
-  ctx.fillRect(20, 20, WORLD_W - 40, WORLD_H - 40);
-
-  // Perimeter Advertising / OST Boards
-  const boards = ['FIFA LEGENDS', 'ALGEBRA 1 OST', 'PLAYBOOK ARENA', 'LEGENDS CUP', 'LOCK IN'];
-  const boardW = (PITCH_R - PITCH_L) / boards.length;
-  boards.forEach((label, i) => {
-    const bx = PITCH_L + i * boardW;
-    ctx.fillStyle = i % 2 === 0 ? '#0f172a' : '#1e293b';
-    ctx.fillRect(bx + 2, PITCH_T - 26, boardW - 4, 20);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(bx + 2, PITCH_T - 26, boardW - 4, 20);
-    ctx.fillStyle = i % 2 === 0 ? '#34d399' : '#fde047';
-    ctx.font = 'bold 10px Outfit, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, bx + boardW / 2, PITCH_T - 12);
-  });
-
-  // Alternating Mowed Grass Turf Stripes
-  const stripeCount = 12;
-  const stripeW = (PITCH_R - PITCH_L) / stripeCount;
-  for (let i = 0; i < stripeCount; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#197b36' : '#1e8a3f';
-    ctx.fillRect(PITCH_L + i * stripeW, PITCH_T, stripeW + 0.5, PITCH_B - PITCH_T);
+  const pitchBg = getPitchBgCanvas();
+  if (pitchBg) {
+    ctx.drawImage(pitchBg, 0, 0);
   }
-
-  // Pitch Chalk Markings
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(PITCH_L, PITCH_T, PITCH_R - PITCH_L, PITCH_B - PITCH_T);
-
-  // Halfway Line & Center Circle
-  ctx.beginPath();
-  ctx.moveTo(PITCH_CX, PITCH_T);
-  ctx.lineTo(PITCH_CX, PITCH_B);
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(PITCH_CX, PITCH_CY, 78, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(PITCH_CX, PITCH_CY, 4.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Penalty Boxes & 6-Yard Boxes
-  ctx.strokeRect(PITCH_L, PITCH_CY - 145, 138, 290);
-  ctx.strokeRect(PITCH_L, PITCH_CY - 75, 52, 150);
-  ctx.strokeRect(PITCH_R - 138, PITCH_CY - 145, 138, 290);
-  ctx.strokeRect(PITCH_R - 52, PITCH_CY - 75, 52, 150);
-
-  // Penalty Arcs
-  ctx.beginPath();
-  ctx.arc(PITCH_L + 98, PITCH_CY, 64, -0.88, 0.88);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(PITCH_R - 98, PITCH_CY, 64, Math.PI - 0.88, Math.PI + 0.88);
-  ctx.stroke();
 
   // Goals & Deforming Nets
   drawGoalNet(ctx, 'left', engine.leftNetRipple);

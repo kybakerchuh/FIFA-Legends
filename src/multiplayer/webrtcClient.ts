@@ -391,6 +391,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
   // Outbound throttling & single-in-flight queue
   private inFlight = false;
   private dirty = false;
+  private pendingImmediate = false;
   private flushTimer: number | null = null;
   private lastFlushMs = 0;
 
@@ -889,11 +890,14 @@ export class FirestoreRelayClient implements H2HLinkClient {
   private scheduleFlush(immediate: boolean) {
     if (this.closed) return;
     this.dirty = true;
+    if (immediate) this.pendingImmediate = true;
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 55;
-    const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
+    const minIntervalMs = 35;
+    const waitMs = immediate || this.pendingImmediate
+      ? 0
+      : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
 
     if (waitMs === 0) {
       if (this.flushTimer !== null) {
@@ -912,6 +916,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
   private async flushNow() {
     if (this.closed || this.inFlight || !this.dirty) return;
     this.dirty = false;
+    this.pendingImmediate = false;
     this.inFlight = true;
     this.lastFlushMs = performance.now();
 
@@ -988,7 +993,9 @@ export class FirestoreRelayClient implements H2HLinkClient {
     } finally {
       this.inFlight = false;
       if (this.dirty && !this.closed) {
-        this.scheduleFlush(false);
+        const flushUrgent = this.pendingImmediate;
+        this.pendingImmediate = false;
+        this.scheduleFlush(flushUrgent);
       }
     }
   }

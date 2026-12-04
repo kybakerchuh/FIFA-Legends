@@ -154,7 +154,7 @@ export class FootballEngine {
   private remoteSnapAge = 0;
   private remoteLastRecvMs = 0;
   private remoteClockOffsetMs: number | null = null;
-  private remoteInterpDelayMs = 62;
+  private remoteInterpDelayMs = 42;
   private remoteRenderClockMs = 0;
   private remoteResetEdge = false;
   private remoteSwitchedControlled = false;
@@ -183,6 +183,11 @@ export class FootballEngine {
   private guestLocalTackleCd = 0;
   private guestLocalSkillTimer = 0;
   private guestLocalSkillCd = 0;
+  private guestLocalWasShooting = false;
+  private guestLocalKickGraceTimer = 0;
+  private guestLocalSwitchGraceTimer = 0;
+  private guestLocalSwitchCd = 0;
+  private guestExpectedP2Id: string | null = null;
 
   constructor(opts: FootballEngineOptions) {
     this.opts = opts;
@@ -1313,10 +1318,31 @@ export class FootballEngine {
       isFirstSnap ||
       (prevPhase !== snap.stats.phase &&
         (snap.stats.phase === 'kickoff' || snap.stats.phase === 'halftime'));
-    const switchedControlled =
-      this.remotePrevP2Id !== null && snap.p2Id !== this.remotePrevP2Id;
+    if (isResetEdge) {
+      this.remoteResetEdge = true;
+      this.guestLocalKickGraceTimer = 0;
+      this.guestLocalWasShooting = false;
+      this.guestLocalSwitchGraceTimer = 0;
+      this.guestExpectedP2Id = null;
+    }
 
-    if (isResetEdge) this.remoteResetEdge = true;
+    const activeGuestP2 = this.guestExpectedP2Id ?? this.remotePrevP2Id;
+    if (
+      !isResetEdge &&
+      this.guestLocalSwitchGraceTimer > 0 &&
+      (snap.p2Id === this.guestExpectedP2Id || snap.ball.ownerId?.startsWith('away'))
+    ) {
+      this.guestLocalSwitchGraceTimer = 0;
+      this.guestExpectedP2Id = null;
+    }
+
+    const effectiveSnapP2Id =
+      !isResetEdge && this.guestLocalSwitchGraceTimer > 0 && this.guestExpectedP2Id
+        ? this.guestExpectedP2Id
+        : snap.p2Id;
+    const switchedControlled =
+      this.remotePrevP2Id !== null && effectiveSnapP2Id !== this.remotePrevP2Id;
+
     if (switchedControlled) {
       this.remoteSwitchedControlled = true;
       if (this.remotePrevP2Id) {
@@ -1326,8 +1352,9 @@ export class FootballEngine {
 
     // Strip burst/arrival jitter using Host monotonic timestamp t + asymmetric min-filter
     let sampleTimeMs = recvMs;
-    if (typeof snap.t === 'number' && Number.isFinite(snap.t)) {
-      const rawOffset = recvMs - snap.t;
+    const hasHostClock = typeof snap.t === 'number' && Number.isFinite(snap.t);
+    if (hasHostClock) {
+      const rawOffset = recvMs - snap.t!;
       if (
         this.remoteClockOffsetMs === null ||
         Math.abs(rawOffset - this.remoteClockOffsetMs) > 600
@@ -1338,7 +1365,7 @@ export class FootballEngine {
       } else {
         this.remoteClockOffsetMs = this.remoteClockOffsetMs * 0.96 + rawOffset * 0.04;
       }
-      sampleTimeMs = snap.t + this.remoteClockOffsetMs;
+      sampleTimeMs = snap.t! + this.remoteClockOffsetMs;
     }
 
     const prevFrame = this.remoteTimeline[this.remoteTimeline.length - 1];
@@ -1346,17 +1373,19 @@ export class FootballEngine {
       sampleTimeMs = prevFrame.recvMs + 4;
     }
 
-    if (isFirstSnap && typeof snap.t !== 'number') {
-      // Firestore / low-rate relay snapshots lack sub-frame Host timestamps and arrive at ~140-250ms
-      this.remoteInterpDelayMs = Math.max(this.remoteInterpDelayMs, 175);
+    if (isFirstSnap && !hasHostClock) {
+      // Firestore / low-rate relay snapshots lack sub-frame Host timestamps; keep buffer lean via damped extrapolation
+      this.remoteInterpDelayMs = Math.max(this.remoteInterpDelayMs, 115);
     }
 
     if (prevFrame && !isResetEdge) {
       const rawGapMs = sampleTimeMs - prevFrame.recvMs;
       if (rawGapMs >= 14) {
         const gapMs = Math.min(260, rawGapMs);
-        const targetDelay = Math.max(58, Math.min(275, gapMs * 1.25 + 24));
-        const alpha = targetDelay > this.remoteInterpDelayMs ? 0.28 : 0.06;
+        const targetDelay = hasHostClock
+          ? Math.max(36, Math.min(110, gapMs * 1.05 + 18))
+          : Math.max(92, Math.min(165, gapMs * 0.65 + 24));
+        const alpha = targetDelay > this.remoteInterpDelayMs ? 0.28 : 0.08;
         this.remoteInterpDelayMs = this.remoteInterpDelayMs * (1 - alpha) + targetDelay * alpha;
       }
     }
@@ -1364,7 +1393,7 @@ export class FootballEngine {
     this.remoteLastRecvMs = recvMs;
     this.remoteLastSeq = snap.seq;
     this.remoteSnapAge = 0;
-    this.remotePrevP2Id = snap.p2Id;
+    this.remotePrevP2Id = effectiveSnapP2Id;
 
     // Trigger goal celebration audio, confetti & net ripple on phase edge
     if (prevPhase !== 'goal' && snap.stats.phase === 'goal') {
@@ -1381,6 +1410,7 @@ export class FootballEngine {
     } else if (
       this.remotePrevOwner &&
       !snap.ball.ownerId &&
+      this.remotePrevOwner !== activeGuestP2 &&
       Math.hypot(snap.ball.vx, snap.ball.vy) > 360
     ) {
       const kickSpd = Math.hypot(snap.ball.vx, snap.ball.vy);
@@ -1468,7 +1498,7 @@ export class FootballEngine {
         vy,
       });
       const isControlledGuest =
-        p.id === snap.p2Id &&
+        p.id === effectiveSnapP2Id &&
         !isPaused &&
         !switchedControlled &&
         snap.stats.phase === 'playing';
@@ -1480,7 +1510,7 @@ export class FootballEngine {
         p.y = ty;
         p.vx = vx;
         p.vy = vy;
-      } else if (switchedControlled && p.id === snap.p2Id) {
+      } else if (switchedControlled && p.id === effectiveSnapP2Id) {
         p.vx = vx;
         p.vy = vy;
       } else if (isControlledGuest && stunT > 0 && p.stunTimer <= 0) {
@@ -1506,12 +1536,95 @@ export class FootballEngine {
         p.skillTimer = skillT ?? 0;
       }
       p.stunTimer = stunT;
-      p.kickCooldown = kickC;
+      if (isControlledGuest && this.guestLocalKickGraceTimer > 0) {
+        p.kickCooldown = Math.max(p.kickCooldown, kickC);
+      } else {
+        p.kickCooldown = kickC;
+      }
     });
 
+    const prevLocalShotCharge = this.stats.p2ShotCharge;
     this.p1Id = snap.p1Id;
-    this.p2Id = snap.p2Id;
+    this.p2Id = effectiveSnapP2Id;
     this.stats = { ...snap.stats };
+    if (
+      !isResetEdge &&
+      !isPaused &&
+      guestInput?.shootHeld &&
+      this.guestLocalWasShooting &&
+      snap.ball.ownerId === effectiveSnapP2Id
+    ) {
+      this.stats.p2ShotCharge = Math.max(prevLocalShotCharge, snap.stats.p2ShotCharge);
+    } else if (!isResetEdge && this.guestLocalKickGraceTimer > 0) {
+      this.stats.p2ShotCharge = 0;
+    }
+  }
+
+  private predictGuestPass(carrier: PlayerEntity, isThrough: boolean) {
+    const target = this.getPassTarget(carrier);
+    let dirX = carrier.facingX;
+    let dirY = carrier.facingY;
+    let speed = 530;
+
+    if (target) {
+      const lead = isThrough ? 0.38 : 0.16;
+      const tx = target.x + target.vx * lead + (isThrough ? -88 : 0);
+      const ty = Math.max(PITCH_T + 24, Math.min(PITCH_B - 24, target.y + target.vy * lead));
+      const dx = tx - this.ball.x;
+      const dy = ty - this.ball.y;
+      const d = Math.hypot(dx, dy) || 1;
+      dirX = dx / d;
+      dirY = dy / d;
+      speed = Math.min(760, Math.max(430, d * 1.54 + (isThrough ? 120 : 40)));
+    }
+
+    this.ball.ownerId = null;
+    this.ball.lastTouchTeam = 'away';
+    this.ball.vx = dirX * speed;
+    this.ball.vy = dirY * speed;
+    this.ball.vz = isThrough ? 140 : 42;
+    this.ball.spin = 0;
+    carrier.kickCooldown = 0.21;
+    soundEngine.kick(0.45);
+  }
+
+  private predictGuestShot(carrier: PlayerEntity, charge: number) {
+    const goalX = PITCH_L;
+    const boosted = this.stats.awayBoostTimer > 0;
+    const greenTimed = charge >= 0.66 && charge <= 0.88;
+    const overcharged = charge > 0.94;
+
+    const oppGk = this.players.find((p) => p.team !== carrier.team && p.role === 'gk');
+    let aimOffsetY = Math.max(-52, Math.min(52, carrier.facingY * 58));
+    if (Math.abs(carrier.facingY) < 0.25 && oppGk) {
+      aimOffsetY = oppGk.y >= PITCH_CY ? -42 : 42;
+    }
+
+    const targetY = PITCH_CY + aimOffsetY;
+    const dx = goalX - this.ball.x;
+    const dy = targetY - this.ball.y;
+    const dist = Math.hypot(dx, dy) || 1;
+
+    const timingMult = greenTimed ? 1.22 : overcharged ? 1.05 : 1.0;
+    const power = (575 + charge * 355) * (boosted ? 1.15 : 1) * timingMult;
+    this.ball.ownerId = null;
+    this.ball.lastTouchTeam = 'away';
+    this.ball.vx = (dx / dist) * power;
+    this.ball.vy = (dy / dist) * power;
+    this.ball.vz = (90 + charge * 175) * (overcharged ? 1.28 : 1);
+
+    const curlDir = aimOffsetY >= 0 ? -1 : 1;
+    this.ball.spin = curlDir * (greenTimed ? 250 : charge * (boosted ? 210 : 115));
+    carrier.kickCooldown = 0.25;
+
+    if (greenTimed) {
+      this.spawnBurst(this.ball.x, this.ball.y, '#4ade80', 12, 165);
+      this.addCallout(carrier.x, carrier.y - 40, 'GREEN TIMING!', '#4ade80');
+      this.cam.shake = Math.max(this.cam.shake, 9);
+    } else {
+      this.cam.shake = Math.max(this.cam.shake, 4 + charge * 6.5);
+    }
+    soundEngine.kick(greenTimed ? 1.0 : 0.75 + charge * 0.25);
   }
 
   public stepRemotePlayback(
@@ -1592,6 +1705,41 @@ export class FootballEngine {
       }
     }
 
+    if (this.guestLocalKickGraceTimer > 0) {
+      this.guestLocalKickGraceTimer = Math.max(0, this.guestLocalKickGraceTimer - dt);
+    }
+    if (this.guestLocalSwitchGraceTimer > 0) {
+      this.guestLocalSwitchGraceTimer = Math.max(0, this.guestLocalSwitchGraceTimer - dt);
+      if (this.guestLocalSwitchGraceTimer === 0) {
+        this.guestExpectedP2Id = null;
+      }
+    }
+    if (this.guestLocalSwitchCd > 0) {
+      this.guestLocalSwitchCd = Math.max(0, this.guestLocalSwitchCd - dt);
+    }
+
+    // Immediate local player switch prediction when defending/off-ball
+    if (
+      !isPaused &&
+      guestInput &&
+      this.stats.phase === 'playing' &&
+      this.ball.ownerId !== this.p2Id &&
+      this.guestLocalSwitchCd <= 0 &&
+      (guestInput.switchPressed ||
+        (guestInput.passPressed && this.guestLocalKickGraceTimer <= 0))
+    ) {
+      const prevId = this.p2Id;
+      this.switchControlledPlayer('away', false);
+      if (this.p2Id && this.p2Id !== prevId) {
+        this.guestExpectedP2Id = this.p2Id;
+        this.guestLocalSwitchGraceTimer = 0.42;
+        this.guestLocalSwitchCd = 0.22;
+        if (prevId) {
+          this.remoteReleasedP2Timers.set(prevId, 0.35);
+        }
+      }
+    }
+
     // Reconcile players every render frame without fighting local RTT prediction
     this.players.forEach((p) => {
       const target = this.remotePlayerTargets.get(p.id);
@@ -1617,46 +1765,71 @@ export class FootballEngine {
       }
 
       if (isLocalGuest && guestInput) {
-        const localHasBall = this.ball.ownerId === p.id;
-        if (
-          !localHasBall &&
-          guestInput.tacklePressed &&
-          this.guestLocalTackleCd <= 0 &&
-          p.stunTimer <= 0
-        ) {
-          const bdx = this.ball.x - p.x;
-          const bdy = this.ball.y - p.y;
-          const bdist = Math.hypot(bdx, bdy);
-          let tx = p.facingX;
-          let ty = p.facingY;
-          if (bdist < 135 && bdist > 1) {
-            tx = bdx / bdist;
-            ty = bdy / bdist;
+        const localHasBall =
+          this.ball.ownerId === p.id && this.guestLocalKickGraceTimer <= 0;
+        if (localHasBall) {
+          if (
+            guestInput.skillPressed &&
+            this.guestLocalSkillCd <= 0 &&
+            p.stunTimer <= 0
+          ) {
+            const dirX = Math.abs(p.facingX) > 0.25 ? p.facingX : -0.85;
+            let cutY = p.facingY;
+            if (Math.abs(cutY) < 0.2) cutY = p.y > PITCH_CY ? -0.58 : 0.58;
+            const len = Math.hypot(dirX, cutY) || 1;
+            p.vx = (dirX / len) * 410;
+            p.vy = (cutY / len) * 410;
+            p.facingX = dirX / len;
+            p.facingY = cutY / len;
+            p.skillTimer = 0.22;
+            this.guestLocalSkillTimer = 0.22;
+            this.guestLocalSkillCd = 0.9;
+            this.spawnBurst(p.x, p.y + 8, '#38bdf8', 9, 135);
+            this.addCallout(p.x, p.y - 36, 'SKILL!', '#38bdf8');
+            soundEngine.skill();
+          } else if (guestInput.shootHeld) {
+            this.stats.p2ShotCharge = Math.min(1, this.stats.p2ShotCharge + dt * 1.95);
+            this.guestLocalWasShooting = true;
+          } else if (this.guestLocalWasShooting || guestInput.shootReleased) {
+            const charge = Math.max(0.32, this.stats.p2ShotCharge);
+            this.predictGuestShot(p, charge);
+            this.stats.p2ShotCharge = 0;
+            this.guestLocalWasShooting = false;
+            this.guestLocalKickGraceTimer = 0.42;
+          } else if (guestInput.passPressed || guestInput.throughPressed) {
+            this.predictGuestPass(p, Boolean(guestInput.throughPressed));
+            this.stats.p2ShotCharge = 0;
+            this.guestLocalWasShooting = false;
+            this.guestLocalKickGraceTimer = 0.42;
           }
-          p.vx = tx * 435;
-          p.vy = ty * 435;
-          p.facingX = tx;
-          p.facingY = ty;
-          p.tackleTimer = 0.22;
-          this.guestLocalTackleTimer = 0.22;
-          this.guestLocalTackleCd = 0.72;
-        } else if (
-          localHasBall &&
-          guestInput.skillPressed &&
-          this.guestLocalSkillCd <= 0 &&
-          p.stunTimer <= 0
-        ) {
-          const dirX = Math.abs(p.facingX) > 0.25 ? p.facingX : -0.85;
-          let cutY = p.facingY;
-          if (Math.abs(cutY) < 0.2) cutY = p.y > PITCH_CY ? -0.58 : 0.58;
-          const len = Math.hypot(dirX, cutY) || 1;
-          p.vx = (dirX / len) * 410;
-          p.vy = (cutY / len) * 410;
-          p.facingX = dirX / len;
-          p.facingY = cutY / len;
-          p.skillTimer = 0.22;
-          this.guestLocalSkillTimer = 0.22;
-          this.guestLocalSkillCd = 0.9;
+        } else {
+          this.guestLocalWasShooting = false;
+          this.stats.p2ShotCharge = 0;
+          if (
+            this.guestLocalKickGraceTimer <= 0 &&
+            guestInput.tacklePressed &&
+            this.guestLocalTackleCd <= 0 &&
+            p.stunTimer <= 0
+          ) {
+            const bdx = this.ball.x - p.x;
+            const bdy = this.ball.y - p.y;
+            const bdist = Math.hypot(bdx, bdy);
+            let tx = p.facingX;
+            let ty = p.facingY;
+            if (bdist < 135 && bdist > 1) {
+              tx = bdx / bdist;
+              ty = bdy / bdist;
+            }
+            p.vx = tx * 435;
+            p.vy = ty * 435;
+            p.facingX = tx;
+            p.facingY = ty;
+            p.tackleTimer = 0.22;
+            this.guestLocalTackleTimer = 0.22;
+            this.guestLocalTackleCd = 0.72;
+            this.spawnBurst(p.x, p.y + 12, '#86efac', 6, 85);
+            soundEngine.kick(0.28);
+          }
         }
 
         const activeTackle = p.tackleTimer > 0 || this.guestLocalTackleTimer > 0;
@@ -1820,10 +1993,22 @@ export class FootballEngine {
       p.stride += Math.hypot(p.vx, p.vy) * dt * 0.045;
     });
 
-    // Reconcile ball smoothly using timeline-aligned ownership so ball never teleports backward on kicks
+    // Reconcile ball smoothly using timeline-aligned ownership + Guest local kick prediction
     const prevPlaybackOwnerId = this.remotePrevPlaybackOwnerId;
-    const playbackOwnerId = frameA ? frameA.ball.ownerId : this.ball.ownerId;
-    if (frameA) {
+    const hostStillShowsP2Carrying =
+      this.guestLocalKickGraceTimer > 0 &&
+      (!frameA ||
+        frameA.ball.ownerId === this.p2Id ||
+        (this.guestExpectedP2Id !== null && frameA.ball.ownerId === this.guestExpectedP2Id));
+    let playbackOwnerId = frameA ? frameA.ball.ownerId : this.ball.ownerId;
+    if (hostStillShowsP2Carrying) {
+      playbackOwnerId = null;
+      this.ball.ownerId = null;
+      this.ball.lastTouchTeam = 'away';
+    } else if (frameA) {
+      if (this.guestLocalKickGraceTimer > 0) {
+        this.guestLocalKickGraceTimer = 0;
+      }
       this.ball.ownerId = frameA.ball.ownerId;
       this.ball.lastTouchTeam = frameA.ball.lastTouchTeam;
     }
@@ -1833,7 +2018,30 @@ export class FootballEngine {
         ? this.players.find((pl) => pl.id === playbackOwnerId)
         : undefined;
 
-    if (owner) {
+    if (hostStillShowsP2Carrying) {
+      // Advance Guest's locally predicted pass/shot smoothly while Host processes the input
+      if (this.ball.spin !== 0 && this.ball.vz >= 0) {
+        const speed = Math.hypot(this.ball.vx, this.ball.vy) || 1;
+        this.ball.vx += (-this.ball.vy / speed) * this.ball.spin * dt * 0.45;
+        this.ball.vy += (this.ball.vx / speed) * this.ball.spin * dt * 0.45;
+      }
+      this.ball.x = Math.max(PITCH_L - 8, Math.min(PITCH_R + 8, this.ball.x + this.ball.vx * dt));
+      this.ball.y = Math.max(PITCH_T + 8, Math.min(PITCH_B - 8, this.ball.y + this.ball.vy * dt));
+      if (this.ball.z > 0 || this.ball.vz > 0) {
+        this.ball.z = Math.max(0, this.ball.z + this.ball.vz * dt);
+        this.ball.vz -= 420 * dt;
+        if (this.ball.z === 0 && this.ball.vz < 0) {
+          this.ball.vz = Math.abs(this.ball.vz) > 75 ? -this.ball.vz * 0.45 : 0;
+        }
+      }
+      const drag = Math.pow(this.ball.z > 4 ? 0.58 : 0.28, dt);
+      this.ball.vx *= drag;
+      this.ball.vy *= drag;
+      if (Math.hypot(this.ball.vx, this.ball.vy) > 120) {
+        this.ball.trail.push({ x: this.ball.x, y: this.ball.y, z: this.ball.z });
+        if (this.ball.trail.length > 9) this.ball.trail.shift();
+      }
+    } else if (owner) {
       const dribbleTouch = 14 + Math.abs(Math.sin(owner.stride)) * 4.2;
       const bx = owner.x + owner.facingX * dribbleTouch;
       const by = owner.y + owner.facingY * dribbleTouch;
