@@ -256,7 +256,7 @@ export class WebRTCH2HClient implements H2HLinkClient {
 
     const fast = this.pc.createDataChannel('ost-h2h-fast', {
       ordered: false,
-      maxRetransmits: 0,
+      maxRetransmits: 1,
     });
     this.attachFastChannel(fast);
 
@@ -333,24 +333,26 @@ export class WebRTCH2HClient implements H2HLinkClient {
     }
   }
 
-  public send(msg: H2HDataMessage) {
-    if (this.closed || !this.dc || this.dc.readyState !== 'open') return;
+  public send(msg: H2HDataMessage): boolean {
+    if (this.closed || !this.dc || this.dc.readyState !== 'open') return false;
     try {
       this.dc.send(JSON.stringify(msg));
+      return true;
     } catch {
-      // ignore transient send errors
+      return false;
     }
   }
 
-  public sendFast(msg: H2HDataMessage) {
-    if (this.closed) return;
+  public sendFast(msg: H2HDataMessage): boolean {
+    if (this.closed) return false;
     const target = this.fastDc?.readyState === 'open' ? this.fastDc : this.dc;
-    if (!target || target.readyState !== 'open') return;
-    if (target.bufferedAmount > 16384) return;
+    if (!target || target.readyState !== 'open') return false;
+    if (target.bufferedAmount > 16384) return false;
     try {
       target.send(JSON.stringify(msg));
+      return true;
     } catch {
-      // ignore transient send errors
+      return false;
     }
   }
 
@@ -421,6 +423,8 @@ export class FirestoreRelayClient implements H2HLinkClient {
   private wsPingTimer: number | null = null;
   private wsPeerWaiters: ((online: boolean) => void)[] = [];
   private p2p: WebRTCH2HClient | null = null;
+  private p2pConfirmed = false;
+  private p2pOpenedMs = 0;
   private p2pLastInboundMs = 0;
   private p2pPingTimer: number | null = null;
 
@@ -476,7 +480,9 @@ export class FirestoreRelayClient implements H2HLinkClient {
       this.p2pPingTimer = null;
     }
     this.p2p = rtc;
-    this.p2pLastInboundMs = performance.now();
+    this.p2pConfirmed = false;
+    this.p2pOpenedMs = 0;
+    this.p2pLastInboundMs = 0;
 
     const pushPendingLocalIce = rtc.getLocalIceCandidates();
     if (pushPendingLocalIce.length > 0) {
@@ -485,7 +491,10 @@ export class FirestoreRelayClient implements H2HLinkClient {
 
     const flushOnP2POpen = () => {
       if (this.closed || this.p2p !== rtc || !rtc.isOpen()) return;
-      this.p2pLastInboundMs = performance.now();
+      if (this.p2pOpenedMs === 0) {
+        this.p2pOpenedMs = performance.now();
+      }
+      rtc.send({ type: '_ping', t: Date.now() } as unknown as H2HDataMessage);
       if (this.role === 'host' && this.latestGateState) {
         rtc.send({ type: 'gate_state', gate: this.latestGateState });
       }
@@ -505,6 +514,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
       },
       onOpen: flushOnP2POpen,
       onMessage: (msg) => {
+        this.p2pConfirmed = true;
         this.p2pLastInboundMs = performance.now();
         const rawType = (msg as { type?: string })?.type;
         if (rawType === '_ping') {
@@ -519,17 +529,20 @@ export class FirestoreRelayClient implements H2HLinkClient {
       onP2PFailed: () => {
         if (this.p2p === rtc) {
           this.p2p = null;
+          this.p2pConfirmed = false;
           rtc.close();
         }
       },
       onClose: () => {
         if (this.p2p === rtc) {
           this.p2p = null;
+          this.p2pConfirmed = false;
         }
       },
       onError: () => {
         if (this.p2p === rtc) {
           this.p2p = null;
+          this.p2pConfirmed = false;
           rtc.close();
         }
       },
@@ -549,11 +562,14 @@ export class FirestoreRelayClient implements H2HLinkClient {
 
   private isHealthyP2P(): boolean {
     if (!this.p2p || !this.p2p.isOpen()) return false;
-    if (!this.isWsPeerOnline()) return true;
-    if (this.p2pLastInboundMs > 0 && performance.now() - this.p2pLastInboundMs > 6500) {
-      return false;
+    const now = performance.now();
+    if (this.isWsPeerOnline()) {
+      return this.p2pConfirmed && this.p2pLastInboundMs > 0 && now - this.p2pLastInboundMs <= 6000;
     }
-    return true;
+    if (this.p2pConfirmed) {
+      return this.p2pLastInboundMs > 0 && now - this.p2pLastInboundMs <= 6000;
+    }
+    return this.p2pOpenedMs > 0 && now - this.p2pOpenedMs <= 2500;
   }
 
   private resolveWsPeerWaiters(online: boolean) {
@@ -682,9 +698,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
 
   private sendOverP2P(msg: H2HDataMessage, reliable: boolean): boolean {
     if (!this.isHealthyP2P() || !this.p2p) return false;
-    if (reliable) this.p2p.send(msg);
-    else this.p2p.sendFast(msg);
-    return true;
+    return reliable ? this.p2p.send(msg) : this.p2p.sendFast(msg);
   }
 
   private handleInboundWsMessage(msg: H2HDataMessage) {
@@ -804,7 +818,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
         return;
       } else if (msg.type === 'snapshot') {
         this.latestSnap = msg.snapshot;
-        if (this.sendOverP2P(msg, immediate) || this.sendOverWs(msg)) {
+        if (this.sendOverWs(msg) || this.sendOverP2P(msg, immediate)) {
           return;
         }
       } else if (msg.type === 'fulltime') {
@@ -833,7 +847,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (msg.type === 'input') {
       this.guestSeq = Math.max(this.guestSeq + 1, Math.round(msg.seq ?? 0));
       const payload: H2HDataMessage = { type: 'input', input: msg.input, seq: this.guestSeq };
-      if (this.sendOverP2P(payload, immediate) || this.sendOverWs(payload)) {
+      if (this.sendOverWs(payload) || this.sendOverP2P(payload, immediate)) {
         return;
       }
       this.guestMove = {
@@ -878,7 +892,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
     if (this.inFlight) return;
 
     const now = performance.now();
-    const minIntervalMs = 85;
+    const minIntervalMs = 55;
     const waitMs = immediate ? 0 : Math.max(0, minIntervalMs - (now - this.lastFlushMs));
 
     if (waitMs === 0) {

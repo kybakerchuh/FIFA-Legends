@@ -176,6 +176,7 @@ export class FootballEngine {
   private remotePlayerTargets = new Map<string, { x: number; y: number; vx: number; vy: number }>();
   private remotePrevOwner: string | null = null;
   private remotePrevP2Id: string | null = null;
+  private remoteReleasedP2Timers = new Map<string, number>();
   private guestIdleTimer = 0;
 
   constructor(opts: FootballEngineOptions) {
@@ -1311,7 +1312,12 @@ export class FootballEngine {
       this.remotePrevP2Id !== null && snap.p2Id !== this.remotePrevP2Id;
 
     if (isResetEdge) this.remoteResetEdge = true;
-    if (switchedControlled) this.remoteSwitchedControlled = true;
+    if (switchedControlled) {
+      this.remoteSwitchedControlled = true;
+      if (this.remotePrevP2Id) {
+        this.remoteReleasedP2Timers.set(this.remotePrevP2Id, 0.35);
+      }
+    }
 
     // Strip burst/arrival jitter using Host monotonic timestamp t + asymmetric min-filter
     let sampleTimeMs = recvMs;
@@ -1336,9 +1342,13 @@ export class FootballEngine {
     }
 
     if (prevFrame && !isResetEdge) {
-      const gapMs = Math.max(12, Math.min(200, sampleTimeMs - prevFrame.recvMs));
-      const targetDelay = Math.max(58, Math.min(185, gapMs * 1.6 + 28));
-      this.remoteInterpDelayMs = this.remoteInterpDelayMs * 0.84 + targetDelay * 0.16;
+      const rawGapMs = sampleTimeMs - prevFrame.recvMs;
+      if (rawGapMs >= 14) {
+        const gapMs = Math.min(240, rawGapMs);
+        const targetDelay = Math.max(58, Math.min(260, gapMs * 1.35 + 32));
+        const alpha = targetDelay > this.remoteInterpDelayMs ? 0.28 : 0.06;
+        this.remoteInterpDelayMs = this.remoteInterpDelayMs * (1 - alpha) + targetDelay * alpha;
+      }
     }
 
     this.remoteLastRecvMs = recvMs;
@@ -1447,15 +1457,14 @@ export class FootballEngine {
         vx,
         vy,
       });
-      const localPredicting =
+      const isControlledGuest =
         p.id === snap.p2Id &&
         !isPaused &&
         !switchedControlled &&
-        guestMovingOrCoasting &&
-        snap.stats.phase === 'playing' &&
-        stunT <= 0 &&
-        tackleT <= 0 &&
-        (skillT ?? 0) <= 0;
+        snap.stats.phase === 'playing';
+      const localPredicting =
+        isControlledGuest &&
+        (guestMovingOrCoasting || stunT > 0 || tackleT > 0 || (skillT ?? 0) > 0);
       if (isResetEdge) {
         p.x = tx;
         p.y = ty;
@@ -1464,6 +1473,9 @@ export class FootballEngine {
       } else if (switchedControlled && p.id === snap.p2Id) {
         p.vx = vx;
         p.vy = vy;
+      } else if (isControlledGuest && stunT > 0 && p.stunTimer <= 0) {
+        p.vx *= 0.45;
+        p.vy *= 0.45;
       } else if (!localPredicting) {
         p.vx += (vx - p.vx) * 0.55;
         p.vy += (vy - p.vy) * 0.55;
@@ -1512,20 +1524,23 @@ export class FootballEngine {
       this.stats.clockSec = Math.min(this.opts.halfDurationSec, this.stats.clockSec + dt);
     }
 
-    // Advance interpolation clock smoothly toward (latestSampleMs - remoteInterpDelayMs)
+    // Advance interpolation clock strictly monotonically toward (latestSampleMs - remoteInterpDelayMs)
     const latestFrame = this.remoteTimeline[this.remoteTimeline.length - 1] ?? null;
     if (latestFrame) {
+      const oldestFrame = this.remoteTimeline[0] ?? latestFrame;
       const desiredClock = latestFrame.recvMs - this.remoteInterpDelayMs;
-      if (isPaused) {
+      if (isPaused || isResetEdge) {
         this.remoteRenderClockMs = desiredClock;
       } else {
         this.remoteSnapAge = Math.min(0.65, this.remoteSnapAge + dt);
-        this.remoteRenderClockMs += dt * 1000;
         const clockDiff = desiredClock - this.remoteRenderClockMs;
-        if (Math.abs(clockDiff) > 220) {
-          this.remoteRenderClockMs = desiredClock;
+        if (clockDiff > 340 || this.remoteRenderClockMs < oldestFrame.recvMs - 160) {
+          this.remoteRenderClockMs = Math.max(this.remoteRenderClockMs, desiredClock);
         } else {
-          this.remoteRenderClockMs += clockDiff * Math.min(1, dt * 4.0);
+          const rate = Math.max(0.72, Math.min(1.38, 1 + clockDiff / 320));
+          const nextClock = this.remoteRenderClockMs + dt * 1000 * rate;
+          const maxClock = Math.max(this.remoteRenderClockMs, latestFrame.recvMs + 22);
+          this.remoteRenderClockMs = Math.min(maxClock, Math.max(this.remoteRenderClockMs, nextClock));
         }
       }
     }
@@ -1564,20 +1579,18 @@ export class FootballEngine {
       const target = this.remotePlayerTargets.get(p.id);
       if (!target) return;
 
-      const canLocalPredict =
+      const isLocalGuest =
         !isPaused &&
         p.id === this.p2Id &&
-        guestInput &&
-        this.stats.phase === 'playing' &&
-        p.stunTimer <= 0 &&
-        p.tackleTimer <= 0 &&
-        p.skillTimer <= 0;
+        Boolean(guestInput) &&
+        this.stats.phase === 'playing';
 
-      if (canLocalPredict && guestInput) {
-        const mag = Math.hypot(guestInput.moveX, guestInput.moveY);
+      if (isLocalGuest && guestInput) {
+        const steeringLocked = p.stunTimer > 0 || p.tackleTimer > 0 || p.skillTimer > 0;
+        const mag = steeringLocked ? 0 : Math.hypot(guestInput.moveX, guestInput.moveY);
         const nx = mag > 0.05 ? guestInput.moveX / Math.max(1, mag) : 0;
         const ny = mag > 0.05 ? guestInput.moveY / Math.max(1, mag) : 0;
-        const sprinting = guestInput.sprint && p.stamina > 4 && mag > 0.1;
+        const sprinting = !steeringLocked && guestInput.sprint && p.stamina > 4 && mag > 0.1;
         if (sprinting) {
           p.stamina = Math.max(0, p.stamina - dt * 24);
         } else {
@@ -1589,7 +1602,13 @@ export class FootballEngine {
         const maxSpeed = sprinting ? baseSpeed * 1.33 : baseSpeed;
         const accel = 1850;
 
-        if (mag > 0.05) {
+        if (p.stunTimer > 0) {
+          p.vx *= Math.pow(0.03, dt);
+          p.vy *= Math.pow(0.03, dt);
+        } else if (p.tackleTimer > 0 || p.skillTimer > 0) {
+          p.vx *= Math.pow(0.32, dt);
+          p.vy *= Math.pow(0.32, dt);
+        } else if (mag > 0.05) {
           this.guestIdleTimer = 0;
           p.vx += (nx * maxSpeed - p.vx) * Math.min(1, (accel * dt) / maxSpeed);
           p.vy += (ny * maxSpeed - p.vy) * Math.min(1, (accel * dt) / maxSpeed);
@@ -1605,15 +1624,15 @@ export class FootballEngine {
         p.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, p.y + p.vy * dt));
 
         const rawAuth = latestFrame?.players.get(p.id) ?? target;
-        const leadSec = Math.min(0.14, this.remoteSnapAge + this.remoteInterpDelayMs * 0.0005);
+        const leadSec = Math.min(0.16, this.remoteSnapAge + this.remoteInterpDelayMs * 0.0005);
         const authX = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, rawAuth.x + rawAuth.vx * leadSec));
         const authY = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, rawAuth.y + rawAuth.vy * leadSec));
         const rawErr = Math.hypot(rawAuth.x - p.x, rawAuth.y - p.y);
 
-        if (isResetEdge || rawErr > 280) {
+        if (isResetEdge || rawErr > 360) {
           p.x = rawAuth.x;
           p.y = rawAuth.y;
-        } else if (mag > 0.05 && !switchedControlled) {
+        } else if (!steeringLocked && mag > 0.05 && !switchedControlled) {
           const dx = authX - p.x;
           const dy = authY - p.y;
           const along = dx * nx + dy * ny;
@@ -1628,18 +1647,19 @@ export class FootballEngine {
             p.y += perpY * scale * perpAlpha;
           }
 
-          const maxForwardLead = maxSpeed * 0.45 + 75;
+          const maxForwardLead = maxSpeed * 0.62 + 95;
           if (along > 36 && authSameDir) {
             const catchAlpha = 1 - Math.exp(-2.8 * dt);
             p.x += nx * (along - 24) * catchAlpha;
             p.y += ny * (along - 24) * catchAlpha;
           } else if (along < -maxForwardLead) {
             const excess = along + maxForwardLead;
-            const pullAlpha = 1 - Math.exp(-1.6 * dt);
+            const pullAlpha = 1 - Math.exp(-1.2 * dt);
             p.x += nx * excess * pullAlpha;
             p.y += ny * excess * pullAlpha;
           }
         } else if (
+          !steeringLocked &&
           this.guestIdleTimer > 0.36 &&
           Math.hypot(p.vx, p.vy) < 35 &&
           Math.hypot(rawAuth.vx, rawAuth.vy) < 40
@@ -1647,7 +1667,7 @@ export class FootballEngine {
           const settleDx = rawAuth.x - p.x;
           const settleDy = rawAuth.y - p.y;
           if (Math.hypot(settleDx, settleDy) > 10) {
-            const idleAlpha = 1 - Math.exp(-3.2 * dt);
+            const idleAlpha = 1 - Math.exp(-3.0 * dt);
             p.x += settleDx * idleAlpha;
             p.y += settleDy * idleAlpha;
           }
@@ -1681,8 +1701,17 @@ export class FootballEngine {
         if (isResetEdge || err > 260) {
           p.x = sampleX;
           p.y = sampleY;
+          this.remoteReleasedP2Timers.delete(p.id);
         } else {
-          const blend = 1 - Math.exp((isBracketed ? -26 : -18) * dt);
+          const releaseLeft = this.remoteReleasedP2Timers.get(p.id) ?? 0;
+          let rate = isBracketed ? -26 : -18;
+          if (releaseLeft > 0) {
+            const nextLeft = releaseLeft - dt;
+            if (nextLeft <= 0) this.remoteReleasedP2Timers.delete(p.id);
+            else this.remoteReleasedP2Timers.set(p.id, nextLeft);
+            rate = -7;
+          }
+          const blend = 1 - Math.exp(rate * dt);
           p.x += dx * blend;
           p.y += dy * blend;
         }
@@ -1709,14 +1738,20 @@ export class FootballEngine {
       const bx = owner.x + owner.facingX * dribbleTouch;
       const by = owner.y + owner.facingY * dribbleTouch;
       const ballJump = Math.hypot(bx - this.ball.x, by - this.ball.y);
-      if (isResetEdge || ballJump > 260) {
+      if (isResetEdge || ballJump > 280) {
         this.ball.x = bx;
         this.ball.y = by;
         this.ball.z = 0;
-      } else {
-        const lockBlend = 1 - Math.exp(-26 * dt);
-        this.ball.x += (bx - this.ball.x) * lockBlend;
-        this.ball.y += (by - this.ball.y) * lockBlend;
+      } else if (ballJump > 0.01) {
+        const blendRate = ballJump > 22 ? -12 : -26;
+        const lockBlend = 1 - Math.exp(blendRate * dt);
+        let step = ballJump * lockBlend;
+        if (ballJump > 22) {
+          step = Math.min(step, 950 * dt);
+        }
+        const ratio = step / ballJump;
+        this.ball.x += (bx - this.ball.x) * ratio;
+        this.ball.y += (by - this.ball.y) * ratio;
         this.ball.z += (0 - this.ball.z) * lockBlend;
       }
       this.ball.vx = owner.vx;
