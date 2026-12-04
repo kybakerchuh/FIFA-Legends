@@ -1604,7 +1604,7 @@ export default function App() {
                   <div>
                     <div className="flex items-center justify-between mb-3">
                       <h2 className="font-menu text-xl font-bold text-white">Matchup & Kickoff</h2>
-                      <span className="font-menu text-xs text-cyan-300">5v5 Arcade Pitch</span>
+                      <span className="font-menu text-xs text-cyan-300">4v4 Arcade Pitch</span>
                     </div>
 
                     <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">

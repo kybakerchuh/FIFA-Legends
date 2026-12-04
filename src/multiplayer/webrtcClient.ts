@@ -70,9 +70,7 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun3.l.google.com:19302' },
-    { urls: 'stun:stun4.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
 };
 
@@ -936,7 +934,7 @@ export class FirestoreRelayClient implements H2HLinkClient {
                 sk: row[11] ?? 0,
               }))
             : [],
-          p1Id: (snap?.p1Id || 'home-4').slice(0, 24),
+          p1Id: (snap?.p1Id || 'home-3').slice(0, 24),
           p2Id: (snap?.p2Id || '').slice(0, 24),
           stats: snap
             ? { ...snap.stats }

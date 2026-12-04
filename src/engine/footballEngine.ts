@@ -136,7 +136,7 @@ export class FootballEngine {
   public players: PlayerEntity[] = [];
   public ball: BallEntity;
   public stats: EngineStats;
-  public p1Id = 'home-4';
+  public p1Id = 'home-3';
   public p2Id: string | null = null;
   public cam = { x: PITCH_CX, y: PITCH_CY, zoom: 1.0, shake: 0 };
   public leftNetRipple: NetRipple | null = null;
@@ -154,13 +154,22 @@ export class FootballEngine {
   private remoteSnapAge = 0;
   private remoteLastRecvMs = 0;
   private remoteClockOffsetMs: number | null = null;
-  private remoteInterpDelayMs = 52;
+  private remoteInterpDelayMs = 62;
   private remoteRenderClockMs = 0;
   private remoteResetEdge = false;
   private remoteSwitchedControlled = false;
   private remoteTimeline: Array<{
     recvMs: number;
-    ball: { x: number; y: number; z: number; vx: number; vy: number; vz: number };
+    ball: {
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      ownerId: string | null;
+      lastTouchTeam: 'home' | 'away' | null;
+    };
     players: Map<string, { x: number; y: number; vx: number; vy: number; fx: number; fy: number }>;
   }> = [];
   private remoteBallTarget = { x: PITCH_CX, y: PITCH_CY, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -203,26 +212,24 @@ export class FootballEngine {
     };
     this.spawnTeams();
     if (opts.controlMode === 'coop') {
-      this.p2Id = 'home-3';
+      this.p2Id = 'home-2';
     } else if (opts.controlMode === 'versus' || opts.controlMode === 'online') {
-      this.p2Id = 'away-4';
+      this.p2Id = 'away-3';
     }
   }
 
   private spawnTeams() {
     const homeSpots: { role: PlayerEntity['role']; x: number; y: number; num: number }[] = [
       { role: 'gk', x: PITCH_L + 34, y: PITCH_CY, num: 1 },
-      { role: 'def', x: PITCH_CX - 250, y: PITCH_CY - 125, num: 4 },
-      { role: 'def', x: PITCH_CX - 250, y: PITCH_CY + 125, num: 5 },
-      { role: 'mid', x: PITCH_CX - 115, y: PITCH_CY - 65, num: 8 },
-      { role: 'fwd', x: PITCH_CX - 48, y: PITCH_CY + 10, num: 10 },
+      { role: 'def', x: PITCH_CX - 255, y: PITCH_CY, num: 4 },
+      { role: 'mid', x: PITCH_CX - 125, y: PITCH_CY - 85, num: 8 },
+      { role: 'fwd', x: PITCH_CX - 52, y: PITCH_CY + 14, num: 10 },
     ];
     const awaySpots: { role: PlayerEntity['role']; x: number; y: number; num: number }[] = [
       { role: 'gk', x: PITCH_R - 34, y: PITCH_CY, num: 1 },
-      { role: 'def', x: PITCH_CX + 250, y: PITCH_CY - 125, num: 3 },
-      { role: 'def', x: PITCH_CX + 250, y: PITCH_CY + 125, num: 6 },
-      { role: 'mid', x: PITCH_CX + 125, y: PITCH_CY + 70, num: 7 },
-      { role: 'fwd', x: PITCH_CX + 58, y: PITCH_CY - 10, num: 9 },
+      { role: 'def', x: PITCH_CX + 255, y: PITCH_CY, num: 5 },
+      { role: 'mid', x: PITCH_CX + 125, y: PITCH_CY + 85, num: 7 },
+      { role: 'fwd', x: PITCH_CX + 58, y: PITCH_CY - 14, num: 9 },
     ];
 
     this.players = [];
@@ -252,7 +259,7 @@ export class FootballEngine {
         skinColor: SKIN_TONES[idx % SKIN_TONES.length],
         hairColor: HAIR_COLORS[idx % HAIR_COLORS.length],
         hairStyle: HAIR_STYLES[idx % HAIR_STYLES.length],
-        hasBeard: idx === 1 || idx === 4,
+        hasBeard: idx === 1 || idx === 3,
         bootColor: BOOT_COLORS[idx % BOOT_COLORS.length],
       });
     });
@@ -312,9 +319,9 @@ export class FootballEngine {
       p.facingX = p.team === 'home' ? 1 : -1;
       p.facingY = 0;
     });
-    this.p1Id = 'home-4';
-    if (this.opts.controlMode === 'coop') this.p2Id = 'home-3';
-    else if (this.opts.controlMode === 'versus' || this.opts.controlMode === 'online') this.p2Id = 'away-4';
+    this.p1Id = 'home-3';
+    if (this.opts.controlMode === 'coop') this.p2Id = 'home-2';
+    else if (this.opts.controlMode === 'versus' || this.opts.controlMode === 'online') this.p2Id = 'away-3';
   }
 
   public startSecondHalf() {
@@ -1330,7 +1337,7 @@ export class FootballEngine {
 
     if (prevFrame && !isResetEdge) {
       const gapMs = Math.max(12, Math.min(200, sampleTimeMs - prevFrame.recvMs));
-      const targetDelay = Math.max(46, Math.min(165, gapMs * 1.45 + 24));
+      const targetDelay = Math.max(58, Math.min(185, gapMs * 1.6 + 28));
       this.remoteInterpDelayMs = this.remoteInterpDelayMs * 0.84 + targetDelay * 0.16;
     }
 
@@ -1376,10 +1383,10 @@ export class FootballEngine {
       this.ball.vx = snap.ball.vx;
       this.ball.vy = snap.ball.vy;
       this.ball.vz = snap.ball.vz;
+      this.ball.ownerId = snap.ball.ownerId;
+      this.ball.lastTouchTeam = snap.ball.lastTouchTeam;
       this.ball.trail = [];
     }
-    this.ball.ownerId = snap.ball.ownerId;
-    this.ball.lastTouchTeam = snap.ball.lastTouchTeam;
 
     const framePlayers = new Map<
       string,
@@ -1407,6 +1414,8 @@ export class FootballEngine {
         vx: snap.ball.vx,
         vy: snap.ball.vy,
         vz: snap.ball.vz,
+        ownerId: snap.ball.ownerId,
+        lastTouchTeam: snap.ball.lastTouchTeam,
       },
       players: framePlayers,
     };
@@ -1536,7 +1545,7 @@ export class FootballEngine {
       } else if (renderMs >= timeline[timeline.length - 1].recvMs) {
         frameA = timeline[timeline.length - 1];
         frameB = frameA;
-        extrapSec = Math.min(0.045, Math.max(0, (renderMs - frameA.recvMs) / 1000));
+        extrapSec = Math.min(0.022, Math.max(0, (renderMs - frameA.recvMs) / 1000));
       } else {
         for (let i = 0; i < timeline.length - 1; i++) {
           if (renderMs >= timeline[i].recvMs && renderMs <= timeline[i + 1].recvMs) {
@@ -1611,29 +1620,34 @@ export class FootballEngine {
           const perpX = dx - along * nx;
           const perpY = dy - along * ny;
           const perpErr = Math.hypot(perpX, perpY);
-          if (perpErr > 6) {
-            const perpAlpha = 1 - Math.exp(-3.0 * dt);
-            const scale = (perpErr - 5) / perpErr;
+          const authSameDir = rawAuth.vx * nx + rawAuth.vy * ny > maxSpeed * 0.45;
+          if (perpErr > 18 && authSameDir) {
+            const perpAlpha = 1 - Math.exp(-1.8 * dt);
+            const scale = (perpErr - 14) / perpErr;
             p.x += perpX * scale * perpAlpha;
             p.y += perpY * scale * perpAlpha;
           }
 
-          const maxForwardLead = maxSpeed * 0.35 + 64;
-          if (along > 22) {
-            const catchAlpha = 1 - Math.exp(-4.0 * dt);
-            p.x += nx * (along - 16) * catchAlpha;
-            p.y += ny * (along - 16) * catchAlpha;
+          const maxForwardLead = maxSpeed * 0.45 + 75;
+          if (along > 36 && authSameDir) {
+            const catchAlpha = 1 - Math.exp(-2.8 * dt);
+            p.x += nx * (along - 24) * catchAlpha;
+            p.y += ny * (along - 24) * catchAlpha;
           } else if (along < -maxForwardLead) {
             const excess = along + maxForwardLead;
-            const pullAlpha = 1 - Math.exp(-2.0 * dt);
+            const pullAlpha = 1 - Math.exp(-1.6 * dt);
             p.x += nx * excess * pullAlpha;
             p.y += ny * excess * pullAlpha;
           }
-        } else if (this.guestIdleTimer > 0.28 && Math.hypot(p.vx, p.vy) < 40) {
+        } else if (
+          this.guestIdleTimer > 0.36 &&
+          Math.hypot(p.vx, p.vy) < 35 &&
+          Math.hypot(rawAuth.vx, rawAuth.vy) < 40
+        ) {
           const settleDx = rawAuth.x - p.x;
           const settleDy = rawAuth.y - p.y;
-          if (Math.hypot(settleDx, settleDy) > 8) {
-            const idleAlpha = 1 - Math.exp(-4.5 * dt);
+          if (Math.hypot(settleDx, settleDy) > 10) {
+            const idleAlpha = 1 - Math.exp(-3.2 * dt);
             p.x += settleDx * idleAlpha;
             p.y += settleDy * idleAlpha;
           }
@@ -1642,10 +1656,12 @@ export class FootballEngine {
         // Remote AI / opponent players: smooth buffered interpolation between two real snapshots
         let sampleX = target.x;
         let sampleY = target.y;
+        let isBracketed = false;
         if (frameA && frameB) {
           const pA = frameA.players.get(p.id);
           const pB = frameB.players.get(p.id);
           if (pA && pB && frameA !== frameB) {
+            isBracketed = true;
             sampleX = pA.x + (pB.x - pA.x) * interpT;
             sampleY = pA.y + (pB.y - pA.y) * interpT;
             p.facingX = pA.fx + (pB.fx - pA.fx) * interpT;
@@ -1666,7 +1682,7 @@ export class FootballEngine {
           p.x = sampleX;
           p.y = sampleY;
         } else {
-          const blend = 1 - Math.exp(-20 * dt);
+          const blend = 1 - Math.exp((isBracketed ? -26 : -18) * dt);
           p.x += dx * blend;
           p.y += dy * blend;
         }
@@ -1677,10 +1693,15 @@ export class FootballEngine {
       p.stride += Math.hypot(p.vx, p.vy) * dt * 0.045;
     });
 
-    // Reconcile ball smoothly: foot-lock when dribbled, buffered interpolation when free
+    // Reconcile ball smoothly using timeline-aligned ownership so ball never teleports ahead of players
+    const playbackOwnerId = frameA ? frameA.ball.ownerId : this.ball.ownerId;
+    if (frameA) {
+      this.ball.ownerId = frameA.ball.ownerId;
+      this.ball.lastTouchTeam = frameA.ball.lastTouchTeam;
+    }
     const owner =
-      this.ball.ownerId && this.stats.phase !== 'goal'
-        ? this.players.find((pl) => pl.id === this.ball.ownerId)
+      playbackOwnerId && this.stats.phase !== 'goal'
+        ? this.players.find((pl) => pl.id === playbackOwnerId)
         : undefined;
 
     if (owner) {

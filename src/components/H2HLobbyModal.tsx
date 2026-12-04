@@ -508,7 +508,7 @@ export const H2HLobbyModal: React.FC<H2HLobbyModalProps> = ({
           <div>
             <div className="font-menu inline-flex items-center gap-1.5 text-xs font-bold text-cyan-300">
               <Radio className="w-3.5 h-3.5" />
-              2-Device Live 5v5 Match
+              2-Device Live 4v4 Match
             </div>
             <h2 className="font-menu text-2xl font-black text-white mt-0.5">
               Head-to-Head Arena
