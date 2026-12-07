@@ -294,6 +294,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       let gpPass = false;
       let gpThrough = false;
       let gpShootHeld = false;
+      let gpShootJust = false;
       let gpShootRel = false;
       let gpSprint = false;
       let gpSwitch = false;
@@ -313,6 +314,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         gpPass = btnJust(0); // A / Cross
         gpThrough = btnJust(3); // Y / Triangle
         gpShootHeld = btn(2) || btn(1); // X / Square or B / Circle
+        gpShootJust = btnJust(2) || btnJust(1);
         gpShootRel = btnRel(2) || btnRel(1);
         gpSprint = btn(7) || btn(6); // RT / LT
         gpSwitch = btnJust(4); // LB / L1
@@ -321,6 +323,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       }
 
       const tb = touchBtnsRef.current;
+      const tbShootJust = tb.shoot && !tb.wasShoot;
       const tbShootRel = !tb.shoot && tb.wasShoot;
       tb.wasShoot = tb.shoot;
 
@@ -333,7 +336,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
         shootHeld: k.has('Space') || tb.shoot || gpShootHeld,
         shootReleased: justReleased('Space') || tbShootRel || gpShootRel,
         switchPressed: justPressed('Tab') || tb.switchBtn || gpSwitch,
-        tacklePressed: justPressed('Space') || tbShootRel || gpShootRel,
+        tacklePressed: justPressed('Space') || tbShootJust || gpShootJust,
         skillPressed:
           (useArrows ? justPressed('KeyS') : justPressed('KeyC')) ||
           tb.skill ||
@@ -379,7 +382,7 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
       const activeRtc = rtcClientRef.current;
       const isRelay = Boolean(activeRtc?.isRelayMode());
       const isLowLatency = activeRtc?.isLowLatency ? activeRtc.isLowLatency() : !isRelay;
-      const minSyncGap = isLowLatency ? 0.012 : 0.11;
+      const minSyncGap = isLowLatency ? 0.012 : 0.135;
 
       if (pausedRef.current !== lastWasPaused) {
         lastWasPaused = pausedRef.current;
@@ -391,19 +394,29 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           touchStickRef.current.y = 0;
           touchBtnsRef.current.sprint = false;
           touchBtnsRef.current.shoot = false;
+          touchBtnsRef.current.wasShoot = false;
+          const zeroInput: InputState = {
+            moveX: 0,
+            moveY: 0,
+            sprint: false,
+            passPressed: false,
+            throughPressed: false,
+            shootHeld: false,
+            shootReleased: false,
+            switchPressed: false,
+            tacklePressed: false,
+            skillPressed: false,
+          };
           if (remoteP2InputRef) {
-            remoteP2InputRef.current = {
-              moveX: 0,
-              moveY: 0,
-              sprint: false,
-              passPressed: false,
-              throughPressed: false,
-              shootHeld: false,
-              shootReleased: false,
-              switchPressed: false,
-              tacklePressed: false,
-              skillPressed: false,
-            };
+            remoteP2InputRef.current = { ...zeroInput };
+          }
+          if (h2hRole === 'guest' && activeRtc?.isOpen()) {
+            lastSentMoveX = 0;
+            lastSentMoveY = 0;
+            lastSentSprint = false;
+            lastSentShootHeld = false;
+            netSyncTimer = 0;
+            activeRtc.send({ type: 'input', input: zeroInput, seq: ++inputSeq });
           }
         } else {
           netSyncTimer = minSyncGap;
@@ -444,15 +457,15 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
           const wasActiveMotion =
             Math.hypot(lastSentMoveX, lastSentMoveY) > 0.05 || lastSentSprint || lastSentShootHeld;
           const justStopped = wasActiveMotion && !hasActiveMotion;
-          const changeMinGap = isLowLatency ? 0.01 : 0.085;
+          const changeMinGap = isLowLatency ? 0.01 : 0.1;
           const heartbeatGap = isLowLatency
             ? 0.025
             : hasActiveMotion
-            ? 0.16
-            : 0.65;
+            ? 0.18
+            : 0.7;
 
           if (activeRtc?.isOpen()) {
-            if (hasDiscreteEvent) {
+            if (hasDiscreteEvent || justStopped) {
               netSyncTimer = 0;
               lastSentMoveX = p1.moveX;
               lastSentMoveY = p1.moveY;
@@ -460,7 +473,6 @@ export const PitchCanvas: React.FC<PitchCanvasProps> = ({
               lastSentShootHeld = p1.shootHeld;
               activeRtc.send({ type: 'input', input: p1, seq: ++inputSeq });
             } else if (
-              justStopped ||
               (continuousChanged && netSyncTimer >= changeMinGap) ||
               netSyncTimer >= heartbeatGap
             ) {
@@ -1256,9 +1268,16 @@ function renderPitch(
   drawGoalNet(ctx, 'left', engine.leftNetRipple);
   drawGoalNet(ctx, 'right', engine.rightNetRipple);
 
-  // Pass / Shot Target Reticle for P1
+  // Pass / Shot Target Reticle for active local human carrier
   const carrier = engine.players.find((p) => p.id === engine.ball.ownerId);
-  if (carrier && (carrier.id === engine.p1Id || carrier.id === engine.p2Id)) {
+  const showReticle =
+    carrier &&
+    (h2hRole === 'guest'
+      ? carrier.id === engine.p2Id
+      : h2hRole === 'host'
+      ? carrier.id === engine.p1Id
+      : carrier.id === engine.p1Id || carrier.id === engine.p2Id);
+  if (showReticle && carrier) {
     const passTarget = engine.getPassTarget(carrier);
     if (passTarget) {
       ctx.save();
