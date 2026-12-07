@@ -527,7 +527,7 @@ export class FootballEngine {
 
     this.aiDecisionTimer -= dt;
     const runAiDecision = this.aiDecisionTimer <= 0;
-    if (runAiDecision) this.aiDecisionTimer = 0.14;
+    if (runAiDecision) this.aiDecisionTimer = 0.09;
 
     this.players.forEach((p) => {
       if (p.kickCooldown > 0) p.kickCooldown = Math.max(0, p.kickCooldown - dt);
@@ -537,10 +537,18 @@ export class FootballEngine {
       if (p.gkHoldTimer > 0) p.gkHoldTimer = Math.max(0, p.gkHoldTimer - dt);
 
       if (p.id === this.p1Id || p.id === this.p2Id) {
+        if (p.stunTimer > 0) {
+          p.vx *= Math.pow(0.12, dt);
+          p.vy *= Math.pow(0.12, dt);
+        }
         this.integratePlayer(p, dt);
         return;
       }
       this.updateAiPlayer(p, dt, runAiDecision);
+      if (p.stunTimer > 0) {
+        p.vx *= Math.pow(0.12, dt);
+        p.vy *= Math.pow(0.12, dt);
+      }
       this.integratePlayer(p, dt);
     });
 
@@ -893,13 +901,13 @@ export class FootballEngine {
         ty = by / blen;
       }
     }
-    const lungeSpeed = 425 + defStat;
+    const lungeSpeed = 440 + defStat;
     player.vx = tx * lungeSpeed;
     player.vy = ty * lungeSpeed;
     player.facingX = tx;
     player.facingY = ty;
-    player.tackleTimer = 0.21;
-    player.tackleCooldown = 0.68;
+    player.tackleTimer = 0.17;
+    player.tackleCooldown = 0.48;
     this.spawnBurst(player.x, player.y + 12, '#86efac', 6, 85);
     soundEngine.kick(0.28);
   }
@@ -1024,16 +1032,17 @@ export class FootballEngine {
         const bdy = this.ball.y - p.y;
         const distBall = Math.hypot(bdx, bdy);
         const alignedWithBall =
-          distBall > 1 ? (bdx / distBall) * p.facingX + (bdy / distBall) * p.facingY > 0.35 : false;
+          distBall > 1 ? (bdx / distBall) * p.facingX + (bdy / distBall) * p.facingY > 0.2 : false;
         if (
-          distBall < 54 &&
+          distBall < 58 &&
           alignedWithBall &&
           this.ball.ownerId &&
           !this.ball.ownerId.startsWith(p.team) &&
           p.tackleCooldown <= 0 &&
           decide
         ) {
-          if (Math.random() < (isHome ? 0.32 : 0.22 + oppSkill * 0.3)) {
+          const chance = distBall < 26 ? 1.0 : isHome ? 0.62 : 0.48 + oppSkill * 0.35;
+          if (Math.random() < chance) {
             this.performTackle(p, bdx, bdy);
           }
         }
@@ -1077,6 +1086,39 @@ export class FootballEngine {
     p.stride += speed * dt * 0.045;
   }
 
+  private completeSteal(challenger: PlayerEntity, carrier: PlayerEntity, isLungeTackle: boolean) {
+    this.ball.ownerId = challenger.id;
+    this.ball.lastTouchTeam = challenger.team;
+    challenger.tackleTimer = 0;
+    const spd = Math.hypot(challenger.vx, challenger.vy);
+    if (spd > 250) {
+      challenger.vx = (challenger.vx / spd) * 245;
+      challenger.vy = (challenger.vy / spd) * 245;
+    }
+    carrier.stunTimer = isLungeTackle ? 0.18 : 0.14;
+    carrier.kickCooldown = 0.28;
+
+    if (challenger.role !== 'gk') {
+      if (challenger.team === 'home' && challenger.id !== this.p1Id && challenger.id !== this.p2Id) {
+        this.p1Id = challenger.id;
+      } else if (
+        (this.opts.controlMode === 'versus' || this.opts.controlMode === 'online') &&
+        challenger.team === 'away' &&
+        challenger.id !== this.p2Id
+      ) {
+        this.p2Id = challenger.id;
+      }
+    }
+
+    this.spawnBurst(this.ball.x, this.ball.y, '#86efac', 7, 110);
+    if (isLungeTackle) {
+      this.addCallout(challenger.x, challenger.y - 36, 'TACKLE!', '#4ade80');
+    } else {
+      this.addCallout(challenger.x, challenger.y - 36, 'STEAL!', '#38bdf8');
+    }
+    soundEngine.kick(0.38);
+  }
+
   private resolvePlayerCollisions() {
     for (let i = 0; i < this.players.length; i++) {
       for (let j = i + 1; j < this.players.length; j++) {
@@ -1085,30 +1127,54 @@ export class FootballEngine {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.hypot(dx, dy) || 0.01;
-        const minDist = 26;
-        if (dist < minDist) {
-          const push = (minDist - dist) * 0.5;
-          const nx = dx / dist;
-          const ny = dy / dist;
-          a.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, a.x - nx * push));
-          a.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, a.y - ny * push));
-          b.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, b.x + nx * push));
-          b.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, b.y + ny * push));
+        const minDist = 21;
+        const nx = dx / dist;
+        const ny = dy / dist;
 
-          // Check tackle dispossession
-          if (a.tackleTimer > 0 && this.ball.ownerId === b.id && a.team !== b.team) {
-            this.ball.ownerId = a.id;
-            b.stunTimer = 0.45;
-            this.spawnBurst(this.ball.x, this.ball.y, '#86efac', 7, 110);
-            this.addCallout(a.x, a.y - 36, 'TACKLE!', '#4ade80');
-            soundEngine.kick(0.4);
-          } else if (b.tackleTimer > 0 && this.ball.ownerId === a.id && a.team !== b.team) {
-            this.ball.ownerId = b.id;
-            a.stunTimer = 0.45;
-            this.spawnBurst(this.ball.x, this.ball.y, '#86efac', 7, 110);
-            this.addCallout(b.x, b.y - 36, 'TACKLE!', '#4ade80');
-            soundEngine.kick(0.4);
+        // Check active tackles (28px poke reach) & front/ball-side standing steals (23px)
+        if (a.team !== b.team) {
+          if (this.ball.ownerId === b.id) {
+            const aTackling = a.tackleTimer > 0 && b.skillTimer <= 0 && b.stunTimer <= 0 && dist < 28;
+            const bDistToBall = Math.hypot(this.ball.x - a.x, this.ball.y - a.y);
+            const ballSideDot = nx * a.facingX + ny * a.facingY;
+            const aStandingSteal =
+              dist < 23 &&
+              a.kickCooldown <= 0 &&
+              a.stunTimer <= 0 &&
+              b.kickCooldown <= 0 &&
+              b.skillTimer <= 0 &&
+              b.role !== 'gk' &&
+              (bDistToBall < 19 || ballSideDot > 0.1);
+            if (aTackling || aStandingSteal) {
+              this.completeSteal(a, b, aTackling);
+            }
+          } else if (this.ball.ownerId === a.id) {
+            const bTackling = b.tackleTimer > 0 && a.skillTimer <= 0 && a.stunTimer <= 0 && dist < 28;
+            const aDistToBall = Math.hypot(this.ball.x - b.x, this.ball.y - b.y);
+            const ballSideDot = -nx * b.facingX + -ny * b.facingY;
+            const bStandingSteal =
+              dist < 23 &&
+              b.kickCooldown <= 0 &&
+              b.stunTimer <= 0 &&
+              a.kickCooldown <= 0 &&
+              a.skillTimer <= 0 &&
+              a.role !== 'gk' &&
+              (aDistToBall < 19 || ballSideDot > 0.1);
+            if (bTackling || bStandingSteal) {
+              this.completeSteal(b, a, bTackling);
+            }
           }
+        }
+
+        if (dist < minDist) {
+          const push = (minDist - dist) * 0.38;
+          const slide = push * 0.22;
+          const px = -ny;
+          const py = nx;
+          a.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, a.x - nx * push - px * slide));
+          a.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, a.y - ny * push - py * slide));
+          b.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, b.x + nx * push + px * slide));
+          b.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, b.y + ny * push + py * slide));
         }
       }
     }
@@ -1618,8 +1684,8 @@ export class FootballEngine {
           p.vy = vy * 0.35;
         }
       } else if (isControlledGuest && stunT > 0 && p.stunTimer <= 0) {
-        p.vx *= 0.45;
-        p.vy *= 0.45;
+        p.vx *= 0.7;
+        p.vy *= 0.7;
       } else if (!localPredicting) {
         p.vx += (vx - p.vx) * 0.55;
         p.vy += (vy - p.vy) * 0.55;
@@ -1631,7 +1697,10 @@ export class FootballEngine {
       } else if (guestSettledIdle) {
         p.stamina = stamina;
       }
-      if (isControlledGuest && this.guestLocalTackleCd > 0.28) {
+      if (isControlledGuest && snap.ball.ownerId === p.id && tackleT === 0) {
+        this.guestLocalTackleTimer = 0;
+        p.tackleTimer = 0;
+      } else if (isControlledGuest && this.guestLocalTackleCd > 0.25) {
         p.tackleTimer = Math.max(this.guestLocalTackleTimer, 0);
       } else {
         p.tackleTimer = tackleT;
@@ -1938,13 +2007,13 @@ export class FootballEngine {
                 ty = by / blen;
               }
             }
-            p.vx = tx * 425;
-            p.vy = ty * 425;
+            p.vx = tx * 440;
+            p.vy = ty * 440;
             p.facingX = tx;
             p.facingY = ty;
-            p.tackleTimer = 0.21;
-            this.guestLocalTackleTimer = 0.21;
-            this.guestLocalTackleCd = 0.72;
+            p.tackleTimer = 0.17;
+            this.guestLocalTackleTimer = 0.17;
+            this.guestLocalTackleCd = 0.48;
             this.spawnBurst(p.x, p.y + 12, '#86efac', 6, 85);
             soundEngine.kick(0.28);
           }
@@ -1969,8 +2038,8 @@ export class FootballEngine {
         const accel = 2150;
 
         if (p.stunTimer > 0) {
-          p.vx *= Math.pow(0.03, dt);
-          p.vy *= Math.pow(0.03, dt);
+          p.vx *= Math.pow(0.12, dt);
+          p.vy *= Math.pow(0.12, dt);
         } else if (activeTackle || activeSkill) {
           // Maintain dash/lunge momentum cleanly matching Host physics
           p.vx *= Math.pow(0.65, dt);
@@ -1994,16 +2063,21 @@ export class FootballEngine {
         p.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, p.x + p.vx * dt));
         p.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, p.y + p.vy * dt));
 
-        // Soft local body separation so Guest steers smoothly around opponents without clipping & snapping back
-        for (const other of this.players) {
-          if (other.id === p.id) continue;
-          const sdx = p.x - other.x;
-          const sdy = p.y - other.y;
-          const sdist = Math.hypot(sdx, sdy) || 0.01;
-          if (sdist < 26) {
-            const push = (26 - sdist) * 0.45;
-            p.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, p.x + (sdx / sdist) * push));
-            p.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, p.y + (sdy / sdist) * push));
+        // Soft local body separation (allow tackling smoothly through challenges without pre-bouncing off)
+        if (!activeTackle) {
+          for (const other of this.players) {
+            if (other.id === p.id) continue;
+            const sdx = p.x - other.x;
+            const sdy = p.y - other.y;
+            const sdist = Math.hypot(sdx, sdy) || 0.01;
+            if (sdist < 21) {
+              const push = (21 - sdist) * 0.35;
+              const onx = sdx / sdist;
+              const ony = sdy / sdist;
+              const slide = push * 0.22;
+              p.x = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, p.x + onx * push - ony * slide));
+              p.y = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, p.y + ony * push + onx * slide));
+            }
           }
         }
 
@@ -2173,11 +2247,11 @@ export class FootballEngine {
         this.ball.y = by;
         this.ball.z = 0;
       } else if (ballJump > 0.01) {
-        const blendRate = ballJump > 22 ? -12 : -26;
+        const blendRate = ballJump > 22 ? -20 : -28;
         const lockBlend = 1 - Math.exp(blendRate * dt);
         let step = ballJump * lockBlend;
         if (ballJump > 22) {
-          step = Math.min(step, 950 * dt);
+          step = Math.min(step, 1050 * dt);
         }
         const ratio = step / ballJump;
         this.ball.x += (bx - this.ball.x) * ratio;
