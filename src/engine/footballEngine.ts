@@ -152,6 +152,7 @@ export class FootballEngine {
   private aiDecisionTimer = 0;
   private homePressingAiId: string | null = null;
   private awayPressingAiId: string | null = null;
+  private aiOffBallState = new Map<string, { targetX: number; targetY: number; laneSign: number }>();
   private camLeadVx = 0;
   private camLeadVy = 0;
   private remoteLastSeq = -1;
@@ -338,6 +339,7 @@ export class FootballEngine {
     this.p1Id = 'home-3';
     this.homePressingAiId = null;
     this.awayPressingAiId = null;
+    this.aiOffBallState.clear();
     this.camLeadVx = 0;
     this.camLeadVy = 0;
     if (this.opts.controlMode === 'coop') this.p2Id = 'home-2';
@@ -918,18 +920,31 @@ export class FootballEngine {
     const teamMult = isHome ? 1 + this.opts.upgrades.pace * 0.015 : 0.88 + oppSkill * 0.24;
 
     if (p.role === 'gk') {
-      // FC-style angle narrowing: step slightly off line toward shooter angle
+      // FC-style angle narrowing with smooth lateral tracking & natural ball-watching stance
       const baseGoalX = isHome ? PITCH_L + 26 : PITCH_R - 26;
-      const ballNearBox = isHome ? this.ball.x < PITCH_L + 300 : this.ball.x > PITCH_R - 300;
-      const stepOut = ballNearBox ? (isHome ? 18 : -18) : 0;
+      const distFromGoalLine = Math.abs(this.ball.x - baseGoalX);
+      const threat = Math.max(0, Math.min(1, (340 - distFromGoalLine) / 220));
+      const stepOut = (isHome ? 20 : -20) * threat;
       const goalX = baseGoalX + stepOut;
-      const targetY = Math.max(GOAL_TOP + 16, Math.min(GOAL_BOT - 16, this.ball.y * 0.65 + PITCH_CY * 0.35));
+      const targetY = Math.max(GOAL_TOP + 16, Math.min(GOAL_BOT - 16, this.ball.y * 0.64 + PITCH_CY * 0.36));
       const dx = goalX - p.x;
       const dy = targetY - p.y;
-      p.vx = dx * 5.6;
-      p.vy = dy * 5.2;
-      p.facingX = isHome ? 1 : -1;
-      p.facingY = 0;
+      const gkBlend = Math.min(1, dt * 8.5);
+      p.vx += (dx * 5.6 - p.vx) * gkBlend;
+      p.vy += (dy * 5.2 - p.vy) * gkBlend;
+
+      const bdx = this.ball.x - p.x;
+      const bdy = this.ball.y - p.y;
+      const bdist = Math.hypot(bdx, bdy) || 1;
+      const lookFx = (isHome ? 1 : -1) * 0.72 + (bdx / bdist) * 0.28;
+      const lookFy = (bdy / bdist) * 0.28;
+      const lookLen = Math.hypot(lookFx, lookFy) || 1;
+      const gkTurn = Math.min(1, dt * 8);
+      const fx = p.facingX + (lookFx / lookLen - p.facingX) * gkTurn;
+      const fy = p.facingY + (lookFy / lookLen - p.facingY) * gkTurn;
+      const flen = Math.hypot(fx, fy) || 1;
+      p.facingX = fx / flen;
+      p.facingY = fy / flen;
 
       if (this.ball.ownerId === p.id && p.gkHoldTimer <= 0) {
         this.performPass(p, false);
@@ -975,38 +990,112 @@ export class FootballEngine {
       return;
     }
 
-    // Off-ball FC AI: intelligent forward runs + support triangles + cover shadow defending
-    const teamHasBall = this.ball.ownerId?.startsWith(p.team);
-    const attackDir = isHome ? 1 : -1;
-    const carrier = this.players.find((m) => m.id === this.ball.ownerId);
+    // Off-ball FIFA AI: smoothed tactical lanes, spacing triangles, goal-side jockeying & cover shadows
+    let aiState = this.aiOffBallState.get(p.id);
+    if (!aiState) {
+      aiState = {
+        targetX: p.x,
+        targetY: p.y,
+        laneSign: p.y >= PITCH_CY ? 1 : -1,
+      };
+      this.aiOffBallState.set(p.id, aiState);
+    }
 
-    let targetX = p.homeX + (this.ball.x - PITCH_CX) * 0.45;
-    let targetY = p.homeY + (this.ball.y - PITCH_CY) * 0.35;
+    const teamHasBall = Boolean(this.ball.ownerId?.startsWith(p.team));
+    const attackDir = isHome ? 1 : -1;
+    const carrier = this.ball.ownerId ? this.players.find((m) => m.id === this.ball.ownerId) : undefined;
+    const ownGoalX = isHome ? PITCH_L + 48 : PITCH_R - 48;
+
+    let desiredX = p.homeX + (this.ball.x - PITCH_CX) * 0.42;
+    let desiredY = p.homeY + (this.ball.y - PITCH_CY) * 0.34;
+    let paceMode: 'sprint' | 'support' | 'jockey' = 'support';
+    let jockeyBall = false;
+    let urgentPress = false;
 
     if (teamHasBall && carrier) {
+      const carrierProgress = isHome
+        ? (carrier.x - PITCH_L) / (PITCH_R - PITCH_L)
+        : (PITCH_R - carrier.x) / (PITCH_R - PITCH_L);
+
+      // Update lane preference with generous hysteresis so runs never whip across pitch
+      if (carrier.y < PITCH_CY - 62) aiState.laneSign = 1;
+      else if (carrier.y > PITCH_CY + 62) aiState.laneSign = -1;
+
       if (p.role === 'fwd') {
-        // Make forward diagonal runs into open wing/half-space ahead of the ball
-        const laneShift = carrier.y < PITCH_CY ? 130 : -130;
-        targetX = Math.max(carrier.x + attackDir * 145, p.homeX + attackDir * 185);
-        targetY = PITCH_CY + laneShift;
+        const stretchDist = carrierProgress < 0.65 ? 165 + (1 - carrierProgress) * 45 : 108;
+        const rawFwdX = carrier.x + attackDir * stretchDist;
+        desiredX = isHome
+          ? Math.min(PITCH_R - 86, Math.max(PITCH_CX - 110, rawFwdX))
+          : Math.max(PITCH_L + 86, Math.min(PITCH_CX + 110, rawFwdX));
+
+        // Curve away from nearest defender into open half-space / back-post lane
+        let laneY = PITCH_CY + aiState.laneSign * (carrierProgress > 0.72 ? 105 : 130);
+        const blocker = this.players
+          .filter((o) => o.team !== p.team && o.role !== 'gk')
+          .sort((a, b) => Math.hypot(a.x - desiredX, a.y - laneY) - Math.hypot(b.x - desiredX, b.y - laneY))[0];
+        if (blocker && Math.hypot(blocker.x - desiredX, blocker.y - laneY) < 76) {
+          laneY += (laneY >= blocker.y ? 1 : -1) * 34;
+        }
+        desiredY = laneY;
+        if (Math.hypot(desiredX - p.x, desiredY - p.y) > 95) {
+          paceMode = 'sprint';
+        }
       } else if (p.role === 'mid') {
-        // Offer diagonal support triangle passing option
-        const triangleY = carrier.y > PITCH_CY ? carrier.y - 125 : carrier.y + 125;
-        targetX = carrier.x + attackDir * 65;
-        targetY = triangleY;
+        // Offer an open diagonal triangle passing option (avoiding carrier & forward lane)
+        const fwdMate = this.players.find((m) => m.team === p.team && m.role === 'fwd' && m.id !== p.id);
+        let triSign = aiState.laneSign;
+        if (carrier.y > PITCH_CY + 55) triSign = -1;
+        else if (carrier.y < PITCH_CY - 55) triSign = 1;
+        else if (fwdMate && Math.abs(fwdMate.x - (carrier.x + attackDir * 85)) < 140) {
+          triSign = fwdMate.y >= PITCH_CY ? -1 : 1;
+        }
+        aiState.laneSign = triSign;
+
+        if (carrier.role === 'gk') {
+          desiredX = carrier.x + attackDir * 175;
+          desiredY = PITCH_CY + triSign * 92;
+        } else {
+          const depthOffset = carrierProgress > 0.74 ? -42 : 76;
+          desiredX = carrier.x + attackDir * depthOffset;
+          desiredY = Math.max(PITCH_T + 56, Math.min(PITCH_B - 56, carrier.y + triSign * 126));
+        }
       } else {
-        // Defenders push up to halfway balance without overcommitting
-        targetX = p.homeX + (this.ball.x - PITCH_CX) * 0.35 + attackDir * 60;
-        targetY = p.homeY + (this.ball.y - PITCH_CY) * 0.25;
+        // Defender acts as composed pivot / recycle option behind play without over-pushing
+        const maxPushX = isHome ? PITCH_R - 245 : PITCH_L + 245;
+        const minBackX = isHome ? PITCH_L + 95 : PITCH_R - 95;
+        const pivotX =
+          carrier.role === 'gk'
+            ? p.homeX + attackDir * 35
+            : carrier.x - attackDir * 145;
+        desiredX = isHome
+          ? Math.min(maxPushX, Math.max(minBackX, pivotX))
+          : Math.max(maxPushX, Math.min(minBackX, pivotX));
+        desiredY = PITCH_CY + (PITCH_CY - carrier.y) * 0.28 + aiState.laneSign * 34;
+      }
+
+      // Teammate anti-bunching separation so attacking teammates spread into clear passing lanes
+      for (const mate of this.players) {
+        if (mate.team !== p.team || mate.id === p.id || mate.role === 'gk') continue;
+        const mdx = desiredX - mate.x;
+        const mdy = desiredY - mate.y;
+        const mdist = Math.hypot(mdx, mdy);
+        const minSpace = mate.id === carrier.id ? 92 : 112;
+        if (mdist > 1 && mdist < minSpace) {
+          const push = (minSpace - mdist) * 0.58;
+          desiredX += (mdx / mdist) * push;
+          desiredY += (mdy / mdist) * push;
+        }
       }
     } else {
-      // Defending: closest AI outfielder presses ball with hysteresis so two AIs don't swap & twitch toward ball
+      // Defending / Loose ball: assign closest AI presser with 38px hysteresis + cover shadow teammate
+      const predBallX = this.ball.x + this.ball.vx * 0.16;
+      const predBallY = this.ball.y + this.ball.vy * 0.16;
       const teamOutfield = this.players
         .filter((m) => m.team === p.team && m.role !== 'gk' && m.id !== this.p1Id && m.id !== this.p2Id)
         .sort(
           (a, b) =>
-            Math.hypot(a.x - this.ball.x, a.y - this.ball.y) -
-            Math.hypot(b.x - this.ball.x, b.y - this.ball.y)
+            Math.hypot(a.x - predBallX, a.y - predBallY) -
+            Math.hypot(b.x - predBallX, b.y - predBallY)
         );
       let closest = teamOutfield[0];
       const currentPressId = isHome ? this.homePressingAiId : this.awayPressingAiId;
@@ -1014,8 +1103,8 @@ export class FootballEngine {
         ? teamOutfield.find((m) => m.id === currentPressId)
         : undefined;
       if (prevPresser && closest && prevPresser.id !== closest.id) {
-        const prevDist = Math.hypot(prevPresser.x - this.ball.x, prevPresser.y - this.ball.y);
-        const bestDist = Math.hypot(closest.x - this.ball.x, closest.y - this.ball.y);
+        const prevDist = Math.hypot(prevPresser.x - predBallX, prevPresser.y - predBallY);
+        const bestDist = Math.hypot(closest.x - predBallX, closest.y - predBallY);
         if (prevDist - bestDist < 38) {
           closest = prevPresser;
         }
@@ -1024,56 +1113,135 @@ export class FootballEngine {
       else this.awayPressingAiId = closest?.id ?? null;
 
       const cover = teamOutfield.find((m) => m.id !== closest?.id);
+      const isLooseBall = !this.ball.ownerId;
 
       if (closest && closest.id === p.id) {
-        targetX = this.ball.x;
-        targetY = this.ball.y;
-        const bdx = this.ball.x - p.x;
-        const bdy = this.ball.y - p.y;
-        const distBall = Math.hypot(bdx, bdy);
-        const alignedWithBall =
-          distBall > 1 ? (bdx / distBall) * p.facingX + (bdy / distBall) * p.facingY > 0.2 : false;
-        if (
-          distBall < 58 &&
-          alignedWithBall &&
-          this.ball.ownerId &&
-          !this.ball.ownerId.startsWith(p.team) &&
-          p.tackleCooldown <= 0 &&
-          decide
-        ) {
-          const chance = distBall < 26 ? 1.0 : isHome ? 0.62 : 0.48 + oppSkill * 0.35;
-          if (Math.random() < chance) {
-            this.performTackle(p, bdx, bdy);
+        if (isLooseBall) {
+          desiredX = this.ball.x + this.ball.vx * 0.22;
+          desiredY = this.ball.y + this.ball.vy * 0.22;
+          paceMode = 'sprint';
+          urgentPress = true;
+        } else {
+          // Goal-side contain/jockey approach instead of blindly trailing behind the carrier
+          const distToBallNow = Math.hypot(this.ball.x - p.x, this.ball.y - p.y);
+          const btgX = ownGoalX - this.ball.x;
+          const btgY = PITCH_CY - this.ball.y;
+          const btgLen = Math.hypot(btgX, btgY) || 1;
+          const shade = distToBallNow > 30 ? Math.min(18, distToBallNow * 0.24) : 0;
+          desiredX = this.ball.x + this.ball.vx * 0.08 + (btgX / btgLen) * shade;
+          desiredY = this.ball.y + this.ball.vy * 0.08 + (btgY / btgLen) * shade;
+          jockeyBall = true;
+          urgentPress = distToBallNow < 42;
+          paceMode = distToBallNow > 95 ? 'sprint' : distToBallNow > 32 ? 'jockey' : 'support';
+
+          const bdx = this.ball.x - p.x;
+          const bdy = this.ball.y - p.y;
+          const distBall = Math.hypot(bdx, bdy);
+          const alignedWithBall =
+            distBall > 1 ? (bdx / distBall) * p.facingX + (bdy / distBall) * p.facingY > 0.2 : false;
+          if (
+            distBall < 58 &&
+            alignedWithBall &&
+            this.ball.ownerId &&
+            !this.ball.ownerId.startsWith(p.team) &&
+            p.tackleCooldown <= 0 &&
+            decide
+          ) {
+            const chance = distBall < 26 ? 1.0 : isHome ? 0.62 : 0.48 + oppSkill * 0.35;
+            if (Math.random() < chance) {
+              this.performTackle(p, bdx, bdy);
+            }
           }
         }
       } else if (cover && cover.id === p.id) {
-        const ownGoalX = isHome ? PITCH_L + 60 : PITCH_R - 60;
-        targetX = this.ball.x * 0.55 + ownGoalX * 0.45;
-        targetY = this.ball.y * 0.65 + PITCH_CY * 0.35;
+        if (isLooseBall && this.ball.lastTouchTeam === p.team && closest) {
+          // Teammate is collecting loose ball -> drift into nearby attacking triangle
+          desiredX = predBallX + attackDir * 90;
+          desiredY = PITCH_CY + aiState.laneSign * 118;
+        } else {
+          // Zonal cover shadow blended with goal-side marking of most dangerous off-ball attacker
+          const coverX = this.ball.x * 0.50 + ownGoalX * 0.50;
+          const coverY = this.ball.y * 0.58 + PITCH_CY * 0.42;
+          const dangerousOpp = this.players
+            .filter((o) => o.team !== p.team && o.role !== 'gk' && o.id !== this.ball.ownerId)
+            .sort((a, b) => (isHome ? a.x - b.x : b.x - a.x))[0];
+          if (dangerousOpp) {
+            const markX = dangerousOpp.x + (ownGoalX - dangerousOpp.x) * 0.24;
+            const markY = dangerousOpp.y + (PITCH_CY - dangerousOpp.y) * 0.16;
+            desiredX = coverX * 0.55 + markX * 0.45;
+            desiredY = coverY * 0.55 + markY * 0.45;
+          } else {
+            desiredX = coverX;
+            desiredY = coverY;
+          }
+          if (Math.hypot(desiredX - p.x, desiredY - p.y) > 125) {
+            paceMode = 'sprint';
+          }
+        }
       }
     }
 
-    targetX = Math.max(PITCH_L + 35, Math.min(PITCH_R - 35, targetX));
-    targetY = Math.max(PITCH_T + 28, Math.min(PITCH_B - 28, targetY));
+    desiredX = Math.max(PITCH_L + 35, Math.min(PITCH_R - 35, desiredX));
+    desiredY = Math.max(PITCH_T + 28, Math.min(PITCH_B - 28, desiredY));
 
-    const dx = targetX - p.x;
-    const dy = targetY - p.y;
+    // Exponentially damp tactical target so runs curve organically with zero abrupt U-turns
+    const targetSmoothRate = urgentPress ? 14 : 5.2;
+    const targetAlpha = Math.min(1, dt * targetSmoothRate);
+    aiState.targetX += (desiredX - aiState.targetX) * targetAlpha;
+    aiState.targetY += (desiredY - aiState.targetY) * targetAlpha;
+
+    const dx = aiState.targetX - p.x;
+    const dy = aiState.targetY - p.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > 14) {
-      const speed = 204 * teamMult;
+
+    const toBallX = this.ball.x - p.x;
+    const toBallY = this.ball.y - p.y;
+    const toBallDist = Math.hypot(toBallX, toBallY) || 1;
+    const ballFx = toBallX / toBallDist;
+    const ballFy = toBallY / toBallDist;
+
+    if (dist > 8) {
+      const baseSpeed =
+        (paceMode === 'sprint' ? 232 : paceMode === 'jockey' ? 172 : 186) * teamMult;
+      const arrivalScale = dist < 44 && !urgentPress ? Math.max(0.32, (dist - 8) / 36) : 1.0;
+      const speed = baseSpeed * arrivalScale;
       const nx = dx / dist;
       const ny = dy / dist;
-      p.vx += (nx * speed - p.vx) * Math.min(1, dt * 6.4);
-      p.vy += (ny * speed - p.vy) * Math.min(1, dt * 6.4);
-      const turnAlpha = Math.min(1, dt * 12);
-      const fx = p.facingX + (nx - p.facingX) * turnAlpha;
-      const fy = p.facingY + (ny - p.facingY) * turnAlpha;
+      const steerRate = paceMode === 'sprint' ? 6.8 : jockeyBall ? 7.6 : 5.6;
+      const steerAlpha = Math.min(1, dt * steerRate);
+      p.vx += (nx * speed - p.vx) * steerAlpha;
+      p.vy += (ny * speed - p.vy) * steerAlpha;
+
+      // Body orientation: square up to ball when jockeying/settling, otherwise open slightly along run
+      let goalFx = nx;
+      let goalFy = ny;
+      const curSpd = Math.hypot(p.vx, p.vy);
+      if (jockeyBall && dist < 85) {
+        goalFx = ballFx * 0.8 + nx * 0.2;
+        goalFy = ballFy * 0.8 + ny * 0.2;
+      } else if (dist < 42 || curSpd < 65) {
+        goalFx = ballFx;
+        goalFy = ballFy;
+      } else {
+        goalFx = nx * 0.86 + ballFx * 0.14;
+        goalFy = ny * 0.86 + ballFy * 0.14;
+      }
+      const glen = Math.hypot(goalFx, goalFy) || 1;
+      const turnAlpha = Math.min(1, dt * 10);
+      const fx = p.facingX + (goalFx / glen - p.facingX) * turnAlpha;
+      const fy = p.facingY + (goalFy / glen - p.facingY) * turnAlpha;
       const flen = Math.hypot(fx, fy) || 1;
       p.facingX = fx / flen;
       p.facingY = fy / flen;
     } else {
-      p.vx *= Math.pow(0.015, dt);
-      p.vy *= Math.pow(0.015, dt);
+      p.vx *= Math.pow(0.02, dt);
+      p.vy *= Math.pow(0.02, dt);
+      const turnAlpha = Math.min(1, dt * 9);
+      const fx = p.facingX + (ballFx - p.facingX) * turnAlpha;
+      const fy = p.facingY + (ballFy - p.facingY) * turnAlpha;
+      const flen = Math.hypot(fx, fy) || 1;
+      p.facingX = fx / flen;
+      p.facingY = fy / flen;
     }
   }
 
@@ -1686,13 +1854,12 @@ export class FootballEngine {
       } else if (isControlledGuest && stunT > 0 && p.stunTimer <= 0) {
         p.vx *= 0.7;
         p.vy *= 0.7;
-      } else if (!localPredicting) {
-        p.vx += (vx - p.vx) * 0.55;
-        p.vy += (vy - p.vy) * 0.55;
       }
       if (!localPredicting) {
-        p.facingX = fx;
-        p.facingY = fy;
+        if (isResetEdge) {
+          p.facingX = fx;
+          p.facingY = fy;
+        }
         p.stamina = stamina;
       } else if (guestSettledIdle) {
         p.stamina = stamina;
@@ -2137,9 +2304,13 @@ export class FootballEngine {
           }
         }
       } else {
-        // Remote AI / opponent players: smooth buffered interpolation between two real snapshots
+        // Remote AI / opponent players: smooth buffered interpolation of pos, velocity & body facing
         let sampleX = target.x;
         let sampleY = target.y;
+        let sampleVx = target.vx;
+        let sampleVy = target.vy;
+        let sampleFx = p.facingX;
+        let sampleFy = p.facingY;
         let isBracketed = false;
         if (frameA && frameB) {
           const pA = frameA.players.get(p.id);
@@ -2148,16 +2319,42 @@ export class FootballEngine {
             isBracketed = true;
             sampleX = pA.x + (pB.x - pA.x) * interpT;
             sampleY = pA.y + (pB.y - pA.y) * interpT;
-            p.facingX = pA.fx + (pB.fx - pA.fx) * interpT;
-            p.facingY = pA.fy + (pB.fy - pA.fy) * interpT;
+            sampleVx = pA.vx + (pB.vx - pA.vx) * interpT;
+            sampleVy = pA.vy + (pB.vy - pA.vy) * interpT;
+            sampleFx = pA.fx + (pB.fx - pA.fx) * interpT;
+            sampleFy = pA.fy + (pB.fy - pA.fy) * interpT;
           } else if (pA) {
             const dampFactor = extrapSec > 0 ? (1 - Math.exp(-2.2 * extrapSec)) / 2.2 : 0;
+            const velDecay = extrapSec > 0 ? Math.exp(-2.2 * extrapSec) : 1;
             sampleX = pA.x + pA.vx * dampFactor;
             sampleY = pA.y + pA.vy * dampFactor;
+            sampleVx = pA.vx * velDecay;
+            sampleVy = pA.vy * velDecay;
+            sampleFx = pA.fx;
+            sampleFy = pA.fy;
           }
         }
         sampleX = Math.max(PITCH_L - 12, Math.min(PITCH_R + 12, sampleX));
         sampleY = Math.max(PITCH_T - 10, Math.min(PITCH_B + 10, sampleY));
+
+        const sflen = Math.hypot(sampleFx, sampleFy) || 1;
+        const nfx = sampleFx / sflen;
+        const nfy = sampleFy / sflen;
+        if (isResetEdge) {
+          p.vx = sampleVx;
+          p.vy = sampleVy;
+          p.facingX = nfx;
+          p.facingY = nfy;
+        } else {
+          const kinAlpha = 1 - Math.exp((isBracketed ? -16 : -12) * dt);
+          p.vx += (sampleVx - p.vx) * kinAlpha;
+          p.vy += (sampleVy - p.vy) * kinAlpha;
+          const fx = p.facingX + (nfx - p.facingX) * kinAlpha;
+          const fy = p.facingY + (nfy - p.facingY) * kinAlpha;
+          const flen = Math.hypot(fx, fy) || 1;
+          p.facingX = fx / flen;
+          p.facingY = fy / flen;
+        }
 
         const dx = sampleX - p.x;
         const dy = sampleY - p.y;
